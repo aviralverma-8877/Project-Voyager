@@ -19,7 +19,7 @@ try {
     }
     New-Item -ItemType Directory -Force build/generated | Out-Null
     Invoke-BuildTool "$Tools\aapt.exe" package -f -S res -M AndroidManifest.xml -I $jar -F build/app.apk -J build/generated -m
-    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -d build/classes src/MainActivity.java src/Transfer.java src/Sharing.java src/VoyagerTheme.java src/ChatBook.java build/generated/org/voyager/radio/R.java
+    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -d build/classes src/MainActivity.java src/Transfer.java src/Sharing.java src/VoyagerTheme.java src/ChatBook.java src/VoiceNotes.java build/generated/org/voyager/radio/R.java
     Invoke-BuildTool "$jdk\jar.exe" cf build/classes.jar -C build/classes .
     Invoke-BuildTool "$Tools\d8.bat" --lib $jar --min-api 26 --output build build/classes.jar
     Invoke-BuildTool "$jdk\jar.exe" uf build/app.apk -C build classes.dex

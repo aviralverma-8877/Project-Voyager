@@ -9,6 +9,7 @@ final class ChatBook {
         final boolean mine;
         final long time = System.currentTimeMillis();
         String status;
+        String audioUri;
         Message(String sender, String text, boolean mine) {
             this.sender = sender;
             this.text = text;

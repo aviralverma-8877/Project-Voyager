@@ -33,7 +33,7 @@ grant Nearby devices access if prompted and select the paired node.
 
 ## Use two or more phones
 
-Install version 1.3 on each phone and update each Voyager to the matching
+Install version 1.4 on each phone and update each Voyager to the matching
 Bluetooth build. Keep the app open during transfers. Pair each phone with
 its own board. All nodes must use matching radio settings.
 
@@ -49,6 +49,20 @@ its own board. All nodes must use matching radio settings.
 - Tap the **paperclip** in a conversation for files, photos, location and SOS.
   The photo button opens the image picker directly. Files and SOS are public
   across groups, even when initiated in a named chat.
+- **Voice notes** use the microphone button when the composer is empty.
+  Allow microphone access, then record up to 30 seconds. Tap **Stop and review**
+  to play, discard or offer the clip. Recording stops and unfinished audio is
+  discarded when the app goes into the background. **Review last recording**
+  in the paperclip menu lets you reoffer a clip until you discard it, start
+  another recording or close the activity.
+- **Send audio file** in the paperclip menu selects existing audio up to 4 MiB
+  without requesting microphone access. Keep clips short. LoRa carries
+  recorded files, so even a short clip can take minutes. Voice notes use
+  mono AMR-NB at 8 kHz with a target bit rate of 5.15 kbps.
+- **Receive audio** by accepting the file offer. After verification and saving,
+  tap **Play audio** in General. Playback depends on the phone's codec support.
+  Files and recordings are public across groups and use the existing file
+  transfer firmware. There is no live call or private audio channel.
 - **Share location** requests a fresh fix and shows coordinates for confirmation.
   Enable precise location for offline GPS. The approximate alternative needs
   a network location provider. Tap received coordinates to open a map app.
@@ -87,7 +101,10 @@ For a hardware check, exchange general chat in both directions, then check
 matching and different groups. Confirm location sharing asks before sending
 and SOS appears across groups. Decline one file, then accept another, drop
 the Bluetooth connection midway, reconnect and reoffer it. Check the saved
-file against the original. Repeat with a compressed photo.
+file against the original. Repeat with a compressed photo. Record a short voice note, preview it,
+offer it and check playback on the receiver. Verify that microphone denial
+still allows sending an existing audio file. Test backgrounding during recording
+and verify the microphone is released.
 
 ## Protocol
 

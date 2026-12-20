@@ -18,13 +18,16 @@ final class Sharing implements Transfer.Host {
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final LocationManager locations;
     private LocationListener listener;
+    final VoiceNotes voice;
     private File saving;
+    private String savingName;
     private AlertDialog prompt;
-    private static final int FILE = 41, PHOTO = 42, SAVE = 43;
+    private static final int FILE = 41, PHOTO = 42, SAVE = 43, AUDIO = 44;
 
     Sharing(MainActivity app, TextView progress) {
         this.app = app;
         this.progress = progress;
+        voice = new VoiceNotes(app,this);
         transfer = new Transfer(this, app.getCacheDir());
         locations = app.getSystemService(LocationManager.class);
         timer.post(new Runnable() {
@@ -36,10 +39,12 @@ final class Sharing implements Transfer.Host {
     }
     private long now() { return SystemClock.elapsedRealtime(); }
     void stop() {
+        voice.close();
         stopLocation();
         timer.removeCallbacksAndMessages(null);
     }
     void disconnected() {
+        voice.background();
         stopLocation();
         transfer.pause("Disconnected. Reoffer the file to resume.");
     }
@@ -51,8 +56,9 @@ final class Sharing implements Transfer.Host {
         if (!transfer.busy() && prompt != null) { prompt.dismiss(); prompt = null; }
     }
     @Override public void offer(String id, String name, int size) {
+        voice.background();
         status("File offer");
-        prompt = new AlertDialog.Builder(app).setTitle("Receive file?")
+        prompt = new AlertDialog.Builder(app).setTitle(audioMime(name) != null ? "Receive audio?" : "Receive file?")
             .setMessage(name + " (" + size + " bytes)\nSender identity is unverified.")
             .setPositiveButton("Accept",(d,i) -> transfer.answer(id,true,now()))
             .setNegativeButton("Decline",(d,i) -> transfer.answer(id,false,now()))
@@ -60,27 +66,71 @@ final class Sharing implements Transfer.Host {
     }
 
     void menu() {
-        String[] actions = {"Send file","Compress and send photo","Share location","Choose group",
-            "Broadcast SOS", "Cancel transfer"};
+        java.util.List<String> labels = new java.util.ArrayList<>();
+        java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        if (!transfer.busy()) {
+            labels.add("Record voice note"); actions.add(voice::record);
+            if (voice.available()) {
+                labels.add("Review last recording"); actions.add(voice::review);
+            }
+            labels.add("Send audio file"); actions.add(() -> pick(AUDIO,"audio/*"));
+            labels.add("Send file"); actions.add(() -> pick(FILE,"*/*"));
+            labels.add("Compress and send photo"); actions.add(this::photo);
+        } else {
+            labels.add("Cancel transfer"); actions.add(transfer::cancel);
+        }
+        labels.add("Share location"); actions.add(() -> { if (online()) location(); });
+        labels.add("Choose group"); actions.add(this::group);
+        labels.add("Broadcast SOS"); actions.add(() -> {
+            if (online()) confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
+                () -> app.transmit("SOS",true));
+        });
         AlertDialog sheet = new AlertDialog.Builder(app).setTitle("Share & SOS")
-            .setItems(actions,(d,i) -> action(i)).create();
+            .setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).create();
         sheet.getWindow().setGravity(android.view.Gravity.BOTTOM);
         sheet.show();
     }
 
-    void photo() { action(1); }
+    private boolean online() {
+        if (app.connected()) return true;
+        app.note("Connect a Voyager first.");
+        return false;
+    }
 
-    private void action(int i) {
-        if (i == 3) { group(); return; }
-        if (i == 5) { transfer.cancel(); return; }
-        if (!app.connected()) { app.note("Connect a Voyager first."); return; }
-        if (i == 4) {
-            confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
-                () -> app.transmit("SOS",true));
-        } else if (i == 2) location();
-        else if (transfer.busy()) app.note("Finish or cancel the active transfer first.");
-        else app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-            .addCategory(Intent.CATEGORY_OPENABLE).setType(i==0 ? "*/*" : "image/*"), i==0 ? FILE : PHOTO);
+    boolean canSend() {
+        if (!online()) return false;
+        if (!transfer.busy()) return true;
+        app.note("Finish or cancel the active transfer first.");
+        return false;
+    }
+
+    void sendRecording(String name, byte[] bytes) {
+        transfer.send(name,bytes,now());
+    }
+
+    void photo() { pick(PHOTO,"image/*"); }
+
+    private void pick(int code, String type) {
+        if (canSend()) app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(type),code);
+    }
+
+    private static String audioMime(String name) {
+        String ext = name.substring(name.lastIndexOf('.')+1).toLowerCase(java.util.Locale.ROOT);
+        if ("amr".equals(ext)) return "audio/amr";
+        if ("m4a".equals(ext)) return "audio/mp4";
+        if ("opus".equals(ext)) return "audio/opus";
+        String mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+        return mime != null && mime.startsWith("audio/") ? mime : null;
+    }
+
+    private String audioName(Uri uri) {
+        String name = filename(uri);
+        if (audioMime(name) != null) return name;
+        String type = app.getContentResolver().getType(uri);
+        if (type == null || !type.startsWith("audio/")) return name;
+        String ext = android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(type);
+        return ext == null ? name : Transfer.clean(name + "." + ext);
     }
 
     void group() {
@@ -179,11 +229,11 @@ final class Sharing implements Transfer.Host {
     }
 
     void result(int code, Uri uri) {
-        if (code == SAVE && saving != null) { save(saving,uri,null); saving = null; return; }
-        if (code != FILE && code != PHOTO) return;
+        if (code == SAVE && saving != null) { save(saving,uri,savingName); saving = null; return; }
+        if (code != FILE && code != PHOTO && code != AUDIO) return;
         new Thread(() -> {
             try {
-                String name = code == PHOTO ? "photo.jpg" : filename(uri);
+                String name = code == PHOTO ? "photo.jpg" : code == AUDIO ? audioName(uri) : filename(uri);
                 byte[] bytes = read(uri,code == PHOTO);
                 app.runOnUiThread(() -> {
                     if (app.isDestroyed()) return;
@@ -204,11 +254,14 @@ final class Sharing implements Transfer.Host {
     }
     private void export(File file, String name) {
         saving = file;
-        app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+        savingName = name;
+        String mime = audioMime(name);
+        app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime == null ? "application/octet-stream" : mime)
             .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);
     }
     private void save(File file, Uri destination, String name) {
-        boolean downloads = name != null;
+        boolean downloads = destination == null;
+        String mime = audioMime(name);
         ContentResolver resolver = app.getContentResolver();
         new Thread(() -> {
             Uri uri = destination;
@@ -216,7 +269,7 @@ final class Sharing implements Transfer.Host {
                 if (downloads) {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
-                    values.put(MediaStore.MediaColumns.MIME_TYPE,"application/octet-stream");
+                    values.put(MediaStore.MediaColumns.MIME_TYPE,mime == null ? "application/octet-stream" : mime);
                     values.put(MediaStore.MediaColumns.IS_PENDING,1);
                     uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI,values);
                 }
@@ -232,14 +285,19 @@ final class Sharing implements Transfer.Host {
                     if (resolver.update(uri,values,null,null)==0) throw new IOException();
                 }
                 file.delete();
-                app.runOnUiThread(() -> app.note(downloads ? "Saved to Downloads" : "File saved"));
+                Uri saved = uri;
+                app.runOnUiThread(() -> {
+                    if (app.isDestroyed()) return;
+                    if (mime != null) app.audioReceived(name,saved);
+                    else app.note(downloads ? "Saved to Downloads" : "File saved");
+                });
             } catch (IOException | RuntimeException e) {
                 if (downloads && uri != null) {
                     try { resolver.delete(uri,null,null); } catch (RuntimeException ignored) {}
                 }
                 app.runOnUiThread(() -> {
                     app.note("Could not save. Choose another destination.");
-                    if (!app.isDestroyed()) export(file,downloads ? name : "download.bin");
+                    if (!app.isDestroyed()) export(file,name);
                 });
             }
         }).start();

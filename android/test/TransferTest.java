@@ -11,6 +11,7 @@ public class TransferTest implements Transfer.Host {
     boolean accept = true;
     String status;
     byte[] saved;
+    String savedName;
     long now;
 
     TransferTest() throws IOException { dir.deleteOnExit(); }
@@ -25,6 +26,7 @@ public class TransferTest implements Transfer.Host {
     public void status(String text) { status=text; }
     public void ready(File file,String name) {
         try {
+            savedName = name;
             saved = Files.readAllBytes(file.toPath());
             Files.delete(file.toPath());
         } catch (IOException e) { throw new AssertionError(e); }
@@ -32,7 +34,35 @@ public class TransferTest implements Transfer.Host {
     void deliver(TransferTest other) { other.engine.receive(sent.remove(),++other.now); }
     void retry() { engine.tick(now+=25000); }
 
+    private static void audioRoundTrip() throws Exception {
+        // Generate one second of mono PCM without relying on a microphone or audio hardware.
+        byte[] pcm = new byte[16000];
+        java.nio.ByteBuffer samples = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        for (int i=0; i<8000; i++) samples.putShort((short)(5000*Math.sin(2*Math.PI*440*i/8000)));
+        ByteArrayOutputStream wav = new ByteArrayOutputStream();
+        javax.sound.sampled.AudioFormat format = new javax.sound.sampled.AudioFormat(8000,16,1,true,false);
+        try (javax.sound.sampled.AudioInputStream stream = new javax.sound.sampled.AudioInputStream(
+                new ByteArrayInputStream(pcm),format,8000)) {
+            javax.sound.sampled.AudioSystem.write(stream,javax.sound.sampled.AudioFileFormat.Type.WAVE,wav);
+        }
+        TransferTest sender = new TransferTest(), receiver = new TransferTest();
+        sender.engine.send("test-tone.wav",wav.toByteArray(),0);
+        sender.deliver(receiver);
+        receiver.deliver(sender);
+        sender.deliver(receiver);
+        receiver.sent.clear();
+        sender.retry();
+        while (sender.engine.busy()) {
+            sender.deliver(receiver);
+            receiver.deliver(sender);
+        }
+        assert "test-tone.wav".equals(receiver.savedName);
+        assert Arrays.equals(wav.toByteArray(),receiver.saved);
+        System.out.println("Audio round trip passed");
+    }
+
     public static void main(String[] args) throws Exception {
+        audioRoundTrip();
         for (int size : new int[]{0,1,143,144,145,512,4096}) {
             TransferTest a=new TransferTest(), b=new TransferTest();
             byte[] data=new byte[size];

@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        setVolumeControlStream(android.media.AudioManager.STREAM_MUSIC);
         theme = new VoyagerTheme(getResources().getDisplayMetrics().density);
         FrameLayout screen = new FrameLayout(this);
         screen.setBackground(theme.grid());
@@ -171,7 +172,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams fieldSize = new LinearLayout.LayoutParams(0,-2,1);
         fieldSize.setMarginEnd(dp(6));
         composer.addView(field,fieldSize);
-        send = icon(R.drawable.ic_send,"Send message");
+        send = icon(R.drawable.ic_mic,"Record voice note");
         send.setBackground(theme.panel(GREEN,GREEN,24));
         send.setEnabled(false);
         send.setAlpha(0.45f);
@@ -182,7 +183,21 @@ public class MainActivity extends Activity {
             if (socket == null) choose();
             else disconnect("Disconnected");
         });
-        send.setOnClickListener(v -> transmit());
+        draft.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
+            public void onTextChanged(CharSequence s,int start,int before,int count) {
+                boolean empty = s.length()==0;
+                send.setImageResource(empty ? R.drawable.ic_mic : R.drawable.ic_send);
+                String action = empty ? "Record voice note" : "Send message";
+                send.setContentDescription(action);
+                send.setTooltipText(action);
+            }
+            public void afterTextChanged(android.text.Editable s) {}
+        });
+        send.setOnClickListener(v -> {
+            if (draft.length()==0) sharing.voice.record();
+            else transmit();
+        });
         for (String name : getPreferences(0).getStringSet("rooms",Collections.emptySet())) book.join(name);
         book.join(getPreferences(0).getString("group",""));
         show(null);
@@ -211,6 +226,7 @@ public class MainActivity extends Activity {
     }
 
     private void show(ChatBook.Room room) {
+        sharing.voice.stopPlayback();
         if (inChat()) book.open.draft = draft.getText().toString();
         book.select(room);
         history.removeAllViews();
@@ -323,6 +339,13 @@ public class MainActivity extends Activity {
         body.setPadding(0,0,0,dp(2));
         body.setTextIsSelectable(true);
         box.addView(body);
+        if (m.audioUri != null) {
+            TextView play = line("Play audio",15,GREEN);
+            play.setGravity(Gravity.CENTER_VERTICAL);
+            play.setMinHeight(dp(48));
+            play.setOnClickListener(v -> sharing.voice.play(android.net.Uri.parse(m.audioUri),play));
+            box.addView(play);
+        }
         if (m.text.matches("geo:-?[0-9]{1,2}\\.[0-9]{6},-?[0-9]{1,3}\\.[0-9]{6}")) {
             TextView map = line("Open map",15,GREEN);
             map.setOnClickListener(v -> {
@@ -342,6 +365,20 @@ public class MainActivity extends Activity {
         p.setMargins(m.mine ? dp(46) : 0,dp(5),m.mine ? 0 : dp(46),0);
         history.addView(box,p);
         if (history.getChildCount()>150) history.removeViewAt(0);
+    }
+
+    // File offers are not group-addressed. Keep received clips in General.
+    void audioReceived(String name, android.net.Uri uri) {
+        ChatBook.Room general = book.rooms.get("");
+        ChatBook.Message message = book.add(general,"LoRa audio",name,false);
+        message.audioUri = uri.toString();
+        if (general == book.open) {
+            bubble(message);
+            bottom();
+        } else {
+            if (!inChat()) listChats();
+            note("Audio saved. Play it in General.");
+        }
     }
 
     private void updateStatus(String status) {
@@ -381,6 +418,12 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == VoiceNotes.PERMISSION) {
+            if (results.length > 0 && results[0]==0 && hasWindowFocus()) sharing.voice.record();
+            else if (results.length > 0 && results[0]==0) note("Microphone enabled. Tap the mic to record.");
+            else note("Microphone permission denied. You can still send audio files.");
+            return;
+        }
         if (code == 2) {
             if (checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0) sharing.location();
             else note("Location permission denied.");
@@ -512,6 +555,7 @@ public class MainActivity extends Activity {
                     if (atBottom) bottom();
                 } else if (!inChat()) listChats();
                 else if (!sos) note("New message in " + room.title());
+                if (sos) sharing.voice.background();
                 if (sos) new AlertDialog.Builder(this).setTitle("SOS")
                     .setMessage("Radio alert from " + sender).setPositiveButton("OK",null).show();
             } else if (pending != 0 && event.optInt("id") == pending) {
@@ -539,6 +583,11 @@ public class MainActivity extends Activity {
         send.setEnabled(false);
         link.setText("Connect");
         state.setText(reason);
+    }
+
+    @Override protected void onStop() {
+        sharing.voice.background();
+        super.onStop();
     }
 
     @Override protected void onDestroy() {
