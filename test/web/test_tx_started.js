@@ -1,6 +1,6 @@
 // L3: Contract 3 tx_started handling in createTxTracker: queued/sending states,
 // timer re-arm, safety timeout, and every arrival order of 202 / tx_started / tx_result.
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 // Fake clock: timers run only when tick() is called.

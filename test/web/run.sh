@@ -9,7 +9,7 @@
 # Runner order: $JSC, the macOS system jsc, `jsc` on PATH, then `node`.
 #
 # Each file runs as: $JSC test/web/harness.js test/web/<file>, from the repo root,
-# so test files can load("data_main/lib.js"). A file passes only if the runner exits 0
+# so test files can load("data/lib.js"). A file passes only if the runner exits 0
 # AND it printed a "N passed, 0 failed" summary (some jsc builds ignore quit()'s code,
 # and a file that never reaches done() must not count as a pass).
 # Output of each file is kept in test/web/<file>.out (git-ignored).

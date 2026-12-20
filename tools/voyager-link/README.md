@@ -97,7 +97,7 @@ binaries license (`wintun/LICENSE.txt`, fetched with the driver at build time).
 
 `GET /info` returns `{"app":"voyager-link","version":"…","busy":bool}`. The page probes
 ports 47321–47325 (`helperPorts` in `server.go`, `HELPER_PORTS` in
-`data_main/script.js`; keep them in sync).
+`data/script.js`; keep them in sync).
 
 ## Building
 

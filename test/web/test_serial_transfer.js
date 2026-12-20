@@ -2,7 +2,7 @@
 // The WebSocket message handlers (handleInvitation, handleParticipant) use
 // VoyagerLib.toText and VoyagerLib.formatSize for safe text handling.
 
-load("data_main/lib.js");
+load("data/lib.js");
 
 // Minimal DOM mocks for the serial transfer module
 var mockElements = {};

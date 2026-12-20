@@ -447,7 +447,7 @@ func (sess *session) closePort(reason string) {
 	}
 }
 
-// Ports the page probes, in order. Keep in sync with HELPER_PORTS in data_main/script.js.
+// Ports the page probes, in order. Keep in sync with HELPER_PORTS in data/script.js.
 var helperPorts = []int{47321, 47322, 47323, 47324, 47325}
 
 // listen binds the first free helper port on loopback. If an existing voyager-link

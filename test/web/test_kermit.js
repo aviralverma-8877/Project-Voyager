@@ -2,7 +2,7 @@
 // emulated LoRa serial bridge (lossy, fragmenting, noisy). Time is virtual: this
 // context has no setTimeout, so protocol timeouts cost nothing and runs are exact.
 
-load("data_main/kermit.js");
+load("data/kermit.js");
 var K = KERMIT;
 
 /* ---------- virtual clock ---------- */

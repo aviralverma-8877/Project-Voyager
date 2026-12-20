@@ -1,1 +1,2054 @@
-"use strict";const L=VoyagerLib,AJAX_TIMEOUT_MS=1e4,DEBUG_MAX_CHARS=2e4,WS_RECONNECT_DELAY_MS=1e3,SSE_RECONNECT_DELAY_MS=2e3,SCAN_TIMEOUT_MS=2e4,REDIRECT_DELAY_MS=1e4,MODAL_FADE_MS=300,RETRY_DELAY_MS=1e3,URL_REVOKE_DELAY_MS=1e3,BAR_CLASS={"bg-success":"ok","bg-warning":"warn","bg-danger":"bad","bg-info":"info"},BAR_CLASSES=["ok","warn","bad","info"],WIFI_CLASS={"list-group-item-success":"good","list-group-item-primary":"fair","list-group-item-warning":"weak","list-group-item-danger":"poor"},state={socket:null,events:null,hostnameUrl:"",username:"",serialMode:!1,msgAck:!0,sensorMode:!1,sensorCfg:null,sensorPins:{io:[],in:[],adc:[]},sensorLocal:null,sensorReadTimer:null,sensorRx:[],setupMode:!1,signInRequired:!1,sessionRequest:null,connectedOnce:!1,lastDebugKey:null,scanTimer:null,txActive:0,scanning:!1};let promptModal=null,alertModal=null,loadingModal=null;const txTracker=L.createTxTracker({setTimeout:(e,t)=>window.setTimeout(e,t),clearTimeout:e=>window.clearTimeout(e)});function byId(e){return document.getElementById(e)}function setText(e,t){const n=byId(e);n&&(n.textContent=t)}function setValue(e,t){const n=byId(e);n&&(n.value=t)}function getValue(e){const t=byId(e);return t&&t.value||""}function setDisabled(e,t){const n=byId(e);n&&(n.disabled=t)}function el(e,t,n){const s=document.createElement(e);return t&&(s.className=t),void 0!==n&&(s.textContent=n),s}function request(e,t){const n=(t=t||{}).method||"GET",s={method:n,credentials:"same-origin"};if(t.data){const r=new URLSearchParams(t.data);"GET"===n?e+=(e.indexOf("?")<0?"?":"&")+r.toString():s.body=r}const r=new AbortController;s.signal=r.signal;const o=setTimeout((function(){r.abort()}),AJAX_TIMEOUT_MS);return fetch(e,s).then((function(e){return e.text().then((function(t){return{status:e.status,text:t}}))}),(function(e){throw{status:0,statusText:e&&"AbortError"===e.name?"timeout":"error",responseText:""}})).then((function(e){if(clearTimeout(o),e.status<200||e.status>=300){if(403===e.status){const t=L.safeJsonParse(e.text);t&&"setup_required"===t.error&&show_setup_screen()}throw{status:e.status,statusText:"error",responseText:e.text}}if("json"!==t.as)return{status:e.status,body:e.text};const n=L.safeJsonParse(e.text);if(null===n&&"null"!==e.text.trim())throw{status:e.status,statusText:"parsererror",responseText:e.text};return{status:e.status,body:n}})).catch((function(e){throw clearTimeout(o),e}))}function createModal(e,t){const n=e.hasAttribute("data-static");let s=null;function r(){e.open&&(e.classList.remove("in"),clearTimeout(s),s=setTimeout((function(){e.close()}),300))}return e.tabIndex=-1,e.addEventListener("cancel",(function(e){e.preventDefault(),n||r()})),e.addEventListener("click",(function(t){n||t.target!==e||r()})),e.addEventListener("close",(function(){e.classList.remove("in"),t&&t()})),e.querySelectorAll("[data-dismiss]").forEach((function(e){e.addEventListener("click",r)})),{show:function(){clearTimeout(s),e.open||(e.showModal(),e.focus()),requestAnimationFrame((function(){e.classList.add("in")}))},hide:r}}function check_auth(){set_loading("Connecting..."),request("/api/auth/status",{as:"json"}).then((function(e){const t=e.body;t&&!1===t.set?show_setup_screen():t&&!0===t.set?start_session():boot_error("The device sent an unexpected auth status.")}),(function(e){boot_error("Could not reach the device ("+describe_err(e)+").\nReload the page to retry.")}))}function start_session(){refresh_session().then((function(){init_socket(),init_events()}),(function(e){state.setupMode||401===e.status||boot_error("Could not start a session with the device ("+describe_err(e)+").\nReload the page to retry.")}))}function refresh_session(){if(state.sessionRequest)return state.sessionRequest;const e=request("/api/session",{as:"json"});return state.sessionRequest=e,e.then((function(){state.sessionRequest=null}),(function(e){state.sessionRequest=null,401!==e.status||state.setupMode||(state.signInRequired=!0,boot_error("Sign-in is required. Reload the page and enter the admin password."))})),e}function boot_error(e){hide_loading(),byId("main_content").replaceChildren(el("p","text-bad pre-line",e))}function get_hostname(){request("/hostname").then((function(e){const t=String(e.body||"").trim();/^[A-Za-z0-9-]{1,63}$/.test(t)&&(state.hostnameUrl="http://"+t+".local/",byId("project_title").setAttribute("href",state.hostnameUrl))}),(function(){}))}function redirect_home(){window.location.replace(state.hostnameUrl||"/")}function schedule_redirect(){setTimeout(redirect_home,REDIRECT_DELAY_MS)}function show_setup_screen(){state.setupMode||(state.setupMode=!0,state.socket&&state.socket.close(),state.events&&(state.events.close(),state.events=null),hide_loading(),["main_nav","main_content","status_panel"].forEach((function(e){byId(e).hidden=!0})),byId("setup_screen").hidden=!1,byId("setup_pass1").focus())}function submit_setup(e){e.preventDefault();const t=getValue("setup_pass1"),n=getValue("setup_pass2");L.validatePassword(t)?t===n?(setText("setup_error",""),setDisabled("setup_submit",!0),request("/api/auth/setup",{method:"POST",data:{password:t}}).then((function(){window.location.reload()}),(function(e){setDisabled("setup_submit",!1),409===e.status?window.location.reload():400===e.status?setText("setup_error","The device rejected the password (8-63 characters)."):setText("setup_error","Could not set the password ("+describe_err(e)+").")}))):setText("setup_error","The passwords don't match."):setText("setup_error","The password must be 8-63 characters.")}function change_admin_password(){const e=getValue("admin_pass1"),t=getValue("admin_pass2");L.validatePassword(e)?e===t?request("/api/auth/change",{method:"POST",data:{password:e}}).then((function(){setValue("admin_pass1",""),setValue("admin_pass2",""),alertText("Admin password changed.\nYour browser will ask you to sign in again with the new password.")}),(function(e){400===e.status?alertText("The device rejected the password (8-63 characters)."):401===e.status?alertText("Not signed in. Reload the page and sign in first."):alertText("Could not change the password ("+describe_err(e)+").")})):alertText("The passwords don't match."):alertText("The admin password must be 8-63 characters.")}function alertText(e){setText("alert_body",L.toText(e)),alertModal.show()}function alertHtml(e){byId("alert_body").innerHTML=e,alertModal.show()}function confirm_prompt(e,t,n){setText("promptModalLabel",e),setText("prompt_body",t),byId("promptModelProceed").onclick=function(){byId("promptModelProceed").onclick=null,promptModal.hide(),n()},promptModal.show()}function set_loading(e){setText("loading_model_body",e),loadingModal.show()}function hide_loading(){loadingModal.hide()}function render_kv(e,t){const n=byId(e);n.replaceChildren(),t.forEach((function(e,t){t>0&&n.append(el("br")),n.append(document.createTextNode(e[0]+": ")),n.append(el("b","",L.toText(e[1])))}))}function set_bar_class(e,t){BAR_CLASSES.forEach((function(t){e.classList.remove(t)})),t&&e.classList.add(t)}document.addEventListener("DOMContentLoaded",(function(){promptModal=createModal(byId("promptModal"),(function(){byId("promptModelProceed").onclick=null})),alertModal=createModal(byId("alertModal")),loadingModal=createModal(byId("loadingModal")),byId("setup_form").addEventListener("submit",submit_setup);const e=byId("nav_toggler");e.addEventListener("click",(function(){const t=byId("nav_menu").classList.toggle("open");e.setAttribute("aria-expanded",String(t))})),document.querySelectorAll("#nav_menu [data-page]").forEach((function(e){e.addEventListener("click",(function(t){t.preventDefault(),PAGES[e.getAttribute("data-page")]()}))})),get_hostname(),check_auth()}));const LED_CLASSES=["on","warn","bad","busy"],ledTimers={};function set_led(e,t){const n=byId(e);n&&(clearTimeout(ledTimers[e]),LED_CLASSES.forEach((function(e){n.classList.remove(e)})),t&&n.classList.add(t))}function flash_led(e,t,n,s){set_led(e,t),ledTimers[e]=setTimeout((function(){set_led(e,s||"")}),n)}function tx_led_begin(){state.txActive++,set_led("led_tx","busy")}function tx_led_end(e){state.txActive=Math.max(0,state.txActive-1),flash_led("led_tx",e?"on":"bad",e?1500:3e3,state.txActive>0?"busy":"")}function rx_led_blink(){flash_led("led_rx","on",400)}function describe_err(e){return e?"timeout"===e.statusText?"timed out":0===e.status?"device unreachable":"HTTP "+e.status:"unknown error"}function get_config(e){return L.isAllowedConfigName(e)?request("/api/config",{data:{name:e},as:"json"}).then((function(e){return e.body})):Promise.reject({status:0})}function set_fieldsets_disabled(e,t){document.querySelectorAll("."+e).forEach((function(e){e.disabled=t}))}function refresh_locks(){set_fieldsets_disabled("lora_transmission",state.serialMode),setDisabled("lora_to_serial",state.sensorMode),["sensor_mode_note","file_sensor_note"].forEach((function(e){const t=byId(e);t&&(t.hidden=!state.sensorMode)}))}const SENSORS_JS_TIMEOUT_MS=8e3,sensorsScript={ready:!1,loading:!1,waiting:[]};function with_sensors(e){if(sensorsScript.ready)return void e();if(sensorsScript.waiting.push(e),sensorsScript.loading)return;sensorsScript.loading=!0;const t=document.createElement("script");let n=!1;const s=function(e){if(n)return;if(n=!0,clearTimeout(r),sensorsScript.loading=!1,!e)return t.remove(),void(sensorsScript.waiting=[]);sensorsScript.ready=!0;const s=sensorsScript.waiting;sensorsScript.waiting=[],s.forEach((function(e){e()}))},r=setTimeout((function(){s(!1)}),SENSORS_JS_TIMEOUT_MS);t.onload=function(){s(!0)},t.onerror=function(){s(!1)},t.src="sensors.js",document.head.appendChild(t)}function load_page(e,t,n){document.querySelectorAll("#nav_menu a").forEach((function(e){e.classList.remove("active")})),t&&byId(t).classList.add("active"),request(e).then((function(e){byId("main_content").innerHTML=e.body,refresh_locks(),n&&n()}),(function(e){state.setupMode||byId("main_content").replaceChildren(el("p","text-bad","Could not load the page ("+describe_err(e)+")."))}))}function dashboard(){load_page("dashboard.html","navbar-dashboard",(function(){setValue("username",state.username),byId("lora_to_serial").checked=state.serialMode,byId("lora_msg_ack").checked=state.msgAck,get_config("lora_serial.json").then((function(e){state.serialMode=!(!e||!e.lora_serial);const t=byId("lora_to_serial");t&&(t.checked=state.serialMode),refresh_locks()}),(function(){})),ws_send({"request-type":"get_username"},!0),request_net_status()}))}let netStatusTimer=null;function request_net_status(){netStatusTimer&&clearTimeout(netStatusTimer),netStatusTimer=null,byId("net_status")&&(ws_send({"request-type":"get_net_status"},!0),netStatusTimer=setTimeout(request_net_status,5e3))}function render_net_status(e){const t=byId("net_status");if(!t)return;const n=L.parseNetStatus(e);if(!n)return;t.textContent=n.active?"Joined: a PC uses this board as "+n.ip+" ("+n.tx+" packets out, "+n.rx+" in, "+n.drop+" dropped).":"This board's address is "+n.ip+". No PC has joined through it.";const s=byId("net_peers");s.replaceChildren(),n.peers.forEach((function(e){const t=el("li","spread");t.append(el("span","",e.ip),el("span","hint",e.rssi+" dBm, "+e.age+" s ago")),s.append(t)})),0===n.peers.length&&s.append(el("li","hint","No other network nodes heard yet."))}function wifi(){load_page("wifi.html","navbar-wifi",(function(){get_config("wifi_config.json").then((function(e){const t=L.toText(e&&e.wifi_ssid),n=L.toText(e&&e.wifi_function);setText("wifi_ssid_name",t+(n?" ("+n+")":""))}),(function(){}))}))}function lora(){load_page("lora.html","navbar-lora",(function(){generate_sync_word(),get_config("lora_config.json").then(set_lora_config,(function(){})),get_config("config_list.json").then((function(e){if(!Array.isArray(e))return;const t=byId("lora_config");t&&e.forEach((function(e){const n=L.toText(e&&e.value);L.isLoraPreset(n)&&t.add(new Option(L.toText(e.name),n))}))}),(function(){}))}))}function update(){load_page("/update","navbar-update",(function(){const e=el("h2","panel-title","Firmware Update");e.append(el("small","","Over-the-air")),byId("main_content").prepend(e)}))}function restart(){confirm_prompt("Device Restart","Are you sure you want to restart the device?",(function(){ws_send({"request-type":"restart_device"})}))}function reset(){confirm_prompt("Device Reset","Are you sure you want to reset the device? WiFi, LoRa settings, the username and the admin password go back to factory defaults.",(function(){ws_send({"request-type":"reset_device"})&&schedule_redirect()}))}function file_transfer(){load_page("file_transfer.html","navbar-file-transfer",(function(){serialTransfer.init()}))}const PAGES={dashboard:dashboard,file_transfer:file_transfer,sensors:function(){with_sensors((function(){sensors()}))},wifi:wifi,lora:lora,update:update,restart:restart,reset:reset};function init_socket(){if(state.setupMode)return;const e="https:"===window.location.protocol?"wss://":"ws://",t=new WebSocket(e+window.location.host+"/ws");let n=!1;state.socket=t,t.onmessage=function(e){const t=L.safeJsonParse(e.data);if(t)try{handle_ws_message(t)}catch(e){console.log(e)}},t.onopen=function(){n=!0,set_led("led_ws","on"),console.log("Connected to web sockets..."),hide_loading(),ws_send({"request-type":"get_username"},!0),ws_send({"request-type":"get_serial_mode"},!0),with_sensors((function(){ws_send({"request-type":"get_sensor_config"},!0)})),state.scanning&&ws_send({"request-type":"get_wifi_scan"},!0),state.connectedOnce||(state.connectedOnce=!0,dashboard())},t.onclose=function(){state.socket===t&&(state.socket=null,set_led("led_ws","bad"),state.setupMode||state.signInRequired||(set_loading("Connecting..."),reconnect_socket(!n)))},t.onerror=function(){console.log("Error in websockets")}}function reconnect_socket(e){setTimeout((function(){state.setupMode||state.signInRequired||state.socket||(e?refresh_session().then(init_socket,(function(e){state.setupMode||401===e.status||reconnect_socket(!0)})):init_socket())}),WS_RECONNECT_DELAY_MS)}function ws_send(e,t){return state.socket&&state.socket.readyState===WebSocket.OPEN?(state.socket.send(JSON.stringify(e)),!0):(t||alertText("Not connected to the device. Wait for the connection and retry."),!1)}function handle_ws_message(e){switch(e.response_type){case"tx_started":txTracker.started(e);break;case"tx_result":txTracker.resolve(e);break;case"lora_rx":rx_led_blink(),handle_lora_rx(L.parseLoraRx(e.lora_msg));break;case"wifi_scan":render_wifi_scan(L.parseWifiScan(e));break;case"alert":alertText(e.alert_msg);break;case"set_uname":state.username=L.toText(e.uname),setValue("username",state.username);break;case"net_status":render_net_status(e);break;case"sensor_config":with_sensors((function(){on_sensor_config(e)}));break;case"sensor_data":state.sensorLocal={readings:L.parseSensorData(e.data),time:new Date},with_sensors((function(){render_sensor_local()}));break;case"serial_mode":{state.serialMode=!0===e.value||"true"===e.value||1===e.value;const t=byId("lora_to_serial");t&&(t.checked=state.serialMode),refresh_locks();break}}}function handle_lora_rx(e){e&&("msg"!==e.packType?"sensor"!==e.packType?"sos"===e.action?alertText("User "+e.sender+" has sent a SOS request."):0===e.action.indexOf("file_tx_")&&serialTransfer.handleLoraAction(e):with_sensors((function(){on_sensor_rx(e)})):add_message(e.sender,e.text,!1))}function add_message(e,t,n){const s=el("li",n?"pre-wrap own":"pre-wrap"),r=new Date,o=el("time","ts",r.toTimeString().slice(0,8));o.dateTime=r.toISOString(),s.append(o,el("b","",e)),s.append(document.createTextNode(" : "+t)),byId("lora_rx_msg").prepend(s)}function init_events(){if(state.setupMode||state.events)return;const e=new EventSource("/rawEvents");state.events=e,e.addEventListener("open",(function(){set_led("led_sse","on"),console.log("Events Connected")})),e.addEventListener("error",(function(){if(e.readyState!==EventSource.CLOSED)return set_led("led_sse","warn"),void console.log("Events Disconnected");set_led("led_sse","bad"),e.close(),state.events===e&&(state.events=null),reconnect_events()})),e.addEventListener("WIFI_DATA",(function(e){const t=L.safeJsonParse(e.data),n=L.wifiLabel(t);if(null===n)return;setText("wifi_quality",n);const s=L.wifiBars(t),r=byId("wifi_bars");r&&s&&(r.setAttribute("data-level",String(s.level)),r.setAttribute("data-mode",s.mode))})),e.addEventListener("RAM_DATA",(function(e){const t=L.safeJsonParse(e.data),n=t?L.heapStatus(t.free_heap,t.heap_size):null;if(!n)return;byId("ram_ratio").replaceChildren(el("b","",n.percent+"%"),document.createTextNode(" ("+n.free+"/"+n.size+")"));const s=byId("heap_progress_bar");set_bar_class(s,BAR_CLASS[n.cls]),s.style.width=n.percent+"%"})),e.addEventListener("DEBUG",(function(e){const t=L.parseSseData(e.data);if(!t||""===t.data)return;const n=t.millis+"|"+t.data;if(void 0!==t.millis&&n===state.lastDebugKey)return;state.lastDebugKey=n;const s=byId("debug_textarea"),r=new Date,o=r.toTimeString().slice(0,8)+"."+String(r.getMilliseconds()).padStart(3,"0")+" > "+t.data+"\n"+(s.value||"");s.value=o.length>DEBUG_MAX_CHARS?o.slice(0,DEBUG_MAX_CHARS):o}))}function reconnect_events(){setTimeout((function(){state.setupMode||state.signInRequired||state.events||refresh_session().then(init_events,(function(e){state.setupMode||401===e.status||reconnect_events()}))}),SSE_RECONNECT_DELAY_MS)}function tx_http_error(e){switch(e.status){case 400:return{ok:!1,fatal:!0,reason:"the device rejected the request (400)"};case 413:return{ok:!1,fatal:!0,reason:"message too long"};case 503:return{ok:!1,fatal:!1,reason:"device busy, retry"};case 401:return{ok:!1,fatal:!0,reason:"not signed in"};case 403:return{ok:!1,fatal:!0,reason:"forbidden (403)"};default:return{ok:!1,fatal:!1,reason:describe_err(e)}}}function tx_timeout_reason(e){return"sending"===e?"no result from the device after it started sending":"still waiting in the device's send queue after "+L.TX_QUEUE_TIMEOUT_MS/6e4+" min"}function lora_tx(e,t,n,s,r){tx_led_begin();const o=n;n=function(e){tx_led_end(e.ok),o(e)};const a={data:t};r&&(a.ack="0"),request(e,{method:"POST",data:a,as:"json"}).then((function(e){const t=e.body;202===e.status&&t&&void 0!==t.id&&null!==t.id?txTracker.register(t.id,(function(e){n({ok:1===e.akn,fatal:!1,akn:e.akn,username:e.username,reason:e.timeout?tx_timeout_reason(e.phase):1===e.akn?"":r?"the radio was busy":"not acknowledged by the receiver"})}),s):n({ok:!1,fatal:!1,reason:"unexpected response from the device"})}),(function(e){n(tx_http_error(e))}))}function lora_tx_retry(e,t,n,s,r,o){lora_tx(e,t,(function(a){a.ok||a.fatal||n<=0?s(a):r&&r()?s({ok:!1,fatal:!0,reason:"cancelled"}):setTimeout((function(){lora_tx_retry(e,t,n-1,s,r,o)}),1e3)}),o)}function tx_state_text(e){return"queued"===e?"Waiting in queue...":"Sending..."}function send_lora(){const e=byId("lora_msg"),t=e.value||"";if(""===t.trim())return;const n=L.buildTextMessage(t),s=L.checkPayload(state.username,n);if(!s.ok)return void alertText("Message too long: "+s.size+" bytes once wrapped for the radio, the limit is "+s.max+" bytes.\nShorten it by at least "+(s.size-s.max)+" bytes.");const r=!state.msgAck;e.readOnly=!0,setText("lora_send_status","Sending..."),lora_tx("/lora_transmit",n,(function(n){e.readOnly=!1,n.ok?(e.value="",setText("lora_send_status",r?"Sent (no acknowledgement requested).":"Delivered."),add_message(n.username||state.username||"You",t,!0)):(setText("lora_send_status",""),alertText("Message not "+(r?"sent":"delivered")+": "+n.reason+"."))}),(function(e){setText("lora_send_status",tx_state_text(e))}),r)}function set_msg_ack(e){state.msgAck=!!e}function set_username(e){L.validateUsername(e)?ws_send({"request-type":"set_username",val:e}):alertText("The name must be 1-32 characters.")}function set_lora_to_serial(e){state.serialMode=!!e,refresh_locks(),ws_send({"request-type":"set_serial_mode",value:!!e})}function save_blob(e,t){const n=document.createElement("a");n.href=URL.createObjectURL(e),n.download=t,n.click(),setTimeout((function(){URL.revokeObjectURL(n.href)}),URL_REVOKE_DELAY_MS)}function set_scan_button(e){state.scanning=e;const t=byId("wifi_scan_btn");t&&(t.textContent=e?"Scanning...":"Scan SSID",t.disabled=e)}function scan_ssid(){byId("wifi_ssid_list").replaceChildren(),ws_send({"request-type":"wifi_ssid_scan"})&&(set_scan_button(!0),clearTimeout(state.scanTimer),state.scanTimer=setTimeout((function(){set_scan_button(!1)}),2e4))}function render_wifi_scan(e){clearTimeout(state.scanTimer),set_scan_button(!1);const t=byId("wifi_ssid_list");if(!t)return;t.replaceChildren();const n=e.filter((function(e){return""!==e.ssid}));0!==n.length?n.forEach((function(e){const n=el("a","",e.ssid);n.href="#wifi_password",n.addEventListener("click",(function(t){t.preventDefault(),setValue("wifi_ssid",e.ssid),byId("wifi_password").focus()}));const s=el("li","spread "+(WIFI_CLASS[e.cls]||""));s.append(n,el("span","pill",e.quality+" %")),t.append(s)})):t.append(el("li","","No networks found."))}function wifi_connect(){const e=getValue("wifi_ssid").trim(),t=getValue("wifi_password"),n=(new TextEncoder).encode(e).length;if(n<1||n>32)return void alertText("Enter a WiFi SSID of 1-32 characters, or choose one from the scan list.");if(setValue("wifi_ssid",e),!L.validateWifiPassword(t))return void alertText("The WiFi password must be empty (open network) or 8-63 printable characters.");const s=function(){ws_send({"request-type":"connect_wifi",wifi_ssid:e,wifi_pass:t})&&(set_loading("Connecting to WiFi..."),schedule_redirect())};""===t?confirm_prompt("Open network",'Connect to "'+e+'" without a password?',s):s()}function wifi_ap_mode(){confirm_prompt("Access Point","Are you sure you want to switch to access point mode?",(function(){const e=function(e){if(!ws_send({"request-type":"wifi_ap_mode"}))return;alertText('Switched to AP mode.\nConnect to the "'+("string"==typeof e&&""!==e.trim()?e.trim():"Voyager")+'" access point. Its password is shown on the device OLED Network page.'),schedule_redirect()};request("/username").then((function(t){e(t.body)}),(function(){e("")}))}))}function set_ap_password(){const e=getValue("ap_password");if(""!==e&&!L.validateApPassword(e))return void alertText("The access point password must be 8-63 printable ASCII characters, or empty for the device default.");confirm_prompt("Access point password",""===e?"Reset the access point password to the device default (shown on the OLED Network page)?":"Change the access point password? Devices on the access point will need the new password to reconnect.",(function(){ws_send({"request-type":"set_ap_pass",val:e})&&(setValue("ap_password",""),setText("ap_pass_status","Request sent to the device."))}))}function generate_sync_word(){const e=byId("sync_word");e.replaceChildren();for(let t=0;t<=255;t++){const n=("0"+t.toString(16).toUpperCase()).slice(-2);e.add(new Option(t+" (0x"+n+")",String(t)))}}function set_lora_config(e){if(!e||!byId("freq_range"))return;const t=Number(e.freq)/1e6;setValue("freq_range",t),setText("selected_lora_freq",String(t)),setValue("tx_power_range",e.TxPower),setText("selected_lora_tx_power",L.toText(e.TxPower)),setValue("spreading_factor",e.SpreadingFactor),setText("selected_lora_spreading_factor",L.toText(e.SpreadingFactor)),setValue("bandwidth",String(e.SignalBandwidth)),setValue("coding_rate",e.CodingRate4),setText("selected_lora_coding_rate",L.toText(e.CodingRate4)),setValue("sync_word",String(e.SyncWord))}function read_lora_form(){return L.validateLoraConfig(L.loraConfigFromForm({freqMHz:getValue("freq_range"),txPower:getValue("tx_power_range"),spreadingFactor:getValue("spreading_factor"),bandwidth:getValue("bandwidth"),codingRate:getValue("coding_rate"),syncWord:getValue("sync_word")}))}function save_lora_config(){const e=read_lora_form();e.ok?ws_send({"request-type":"set_lora_config",val:JSON.stringify(e.config)}):alertText("Invalid LoRa settings:\n"+e.errors.join("\n"))}function download_lora_config(){const e=read_lora_form();e.ok?JSONToFile(e.config,"project_voyager_lora_config.json"):alertText("Invalid LoRa settings:\n"+e.errors.join("\n"))}function update_lora_config_from_file(){const e=byId("LoraConfigFile"),t=e&&e.files&&e.files[0];if(!t)return;const n=new FileReader;n.onload=function(){e.value="";const t=L.validateLoraConfig(L.safeJsonParse(String(n.result||"")));t.ok?(set_lora_config(t.config),alertHtml("Settings loaded.<br>Press <b>Save</b> to apply them.")):alertText("Invalid settings file:\n"+t.errors.join("\n"))},n.onerror=function(){alertText("Could not read the file.")},n.readAsText(t)}function load_lora_config(e){L.isLoraPreset(e)&&get_config(e).then(set_lora_config,(function(){}))}function JSONToFile(e,t){save_blob(new Blob([JSON.stringify(e,null,2)],{type:"application/json"}),t)}function set_freq_range(e){setText("selected_lora_freq",e)}function set_tx_power(e){setText("selected_lora_tx_power",e)}function set_spreading_factor(e){setText("selected_lora_spreading_factor",e)}function set_coding_rate(e){setText("selected_lora_coding_rate",e)}var HELPER_PORTS=[47321,47322,47323,47324,47325],HELPER_DOWNLOAD_URL="https://aviralverma-8877.github.io/Project-Voyager/webflash/voyager-link.exe",SERIAL_BAUD=115200,BRIDGE_SETTLE_MS=400;function webSerialAvailable(){return!(!window.isSecureContext||!navigator.serial)}function makeListeners(){var e=[];return{add:function(t){return e.push(t),function(){var n=e.indexOf(t);n>=0&&e.splice(n,1)}},emit:function(t){e.slice().forEach((function(e){try{e(t)}catch(e){console.error("Serial data callback error:",e)}}))},clear:function(){e=[]}}}function createWebSerialTransport(){var e=null,t=null,n=null,s=!1,r=null,o=makeListeners();return{kind:"webserial",label:"Web Serial",needsPortList:!1,listPorts:function(){return Promise.resolve([])},open:async function(){e=await navigator.serial.requestPort(),await e.open({baudRate:SERIAL_BAUD});try{await e.setSignals({dataTerminalReady:!1,requestToSend:!1})}catch(e){}return s=!1,t=e.readable.getReader(),n=e.writable.getWriter(),async function(){try{for(;t;){var e=await t.read();if(e.done)break;e.value&&o.emit(e.value)}}catch(e){s||console.error("Serial read error:",e)}!s&&r&&r("serial port lost")}(),"serial port"},write:function(e){n&&n.write(e).catch((function(e){console.error("Serial write error:",e)}))},onData:o.add,onClose:function(e){r=e},close:async function(){s=!0,o.clear();try{t&&(await t.cancel().catch((function(){})),t.releaseLock()),n&&n.releaseLock(),e&&await e.close()}catch(e){console.error("Serial close error:",e)}t=n=e=null}}}function fetchWithTimeout(e,t){var n="undefined"!=typeof AbortController?new AbortController:null;return new Promise((function(s,r){var o=setTimeout((function(){n&&n.abort(),r(new Error("timeout"))}),t);fetch(e,{cache:"no-store",signal:n?n.signal:void 0}).then((function(e){clearTimeout(o),s(e)}),(function(e){clearTimeout(o),r(e)}))}))}function findHelper(){var e=0;return new Promise((function(t){!function n(){if(e>=HELPER_PORTS.length)t(null);else{var s=HELPER_PORTS[e++];fetchWithTimeout("http://127.0.0.1:"+s+"/info",2e4).then((function(e){return e.json()})).then((function(e){e&&"voyager-link"===e.app?t({port:s,version:L.toText(e.version)}):n()}),n)}}()}))}function createHelperTransport(e){var t=null,n=null,s=!1,r=null,o=makeListeners();function a(e){!s&&r&&r(e)}function i(s,r){return(t&&1===t.readyState?Promise.resolve():new Promise((function(s,r){var i=new WebSocket("ws://127.0.0.1:"+e.port+"/serial"),c=!1;i.binaryType="arraybuffer",i.onopen=function(){c=!0,t=i,s()},i.onerror=function(){c||r(new Error("could not connect to Voyager Link"))},i.onclose=function(e){t===i&&(t=null),n&&(n.reject(new Error("Voyager Link closed the connection")),n=null),c&&a(1013===e.code?"too many pages are using Voyager Link":"Voyager Link stopped")},i.onmessage=function(e){if("string"==typeof e.data){var t=L.safeJsonParse(e.data);if(t)if("closed"!==t.op)if(!n||t.op!==n.expect&&"error"!==t.op)"error"===t.op&&console.warn("Voyager Link:",t.msg);else{var s=n;n=null,"error"===t.op?s.reject(new Error(L.toText(t.msg))):s.resolve(t)}else a(L.toText(t.reason)||"serial port closed")}else o.emit(new Uint8Array(e.data))}}))).then((function(){return new Promise((function(e,o){n={resolve:e,reject:o,expect:r},t.send(JSON.stringify(s))}))}))}return{kind:"helper",label:"Voyager Link "+e.version,needsPortList:!0,listPorts:function(){return i({op:"list"},"ports").then((function(e){return Array.isArray(e.ports)?e.ports:[]}))},open:function(e){return s=!1,i({op:"open",port:e,baud:SERIAL_BAUD},"opened").then((function(){return e}))},write:function(e){t&&1===t.readyState&&t.send(e)},onData:o.add,onClose:function(e){r=e},close:function(){if(s=!0,o.clear(),t){try{t.send(JSON.stringify({op:"close"})),t.close()}catch(e){}t=null}return Promise.resolve()}}}function randomId(){var e=new Uint8Array(4);if(window.crypto&&crypto.getRandomValues)crypto.getRandomValues(e);else for(var t=0;t<4;t++)e[t]=Math.floor(256*Math.random());return Array.prototype.map.call(e,(function(e){return("0"+e.toString(16)).slice(-2)})).join("")}var serialTransfer=function(){var e=null,t=!1,n=!1,s="sender",r=3e4,o=null,a=null,i="",c=[],l="",d=[],u=null,f=null,_="";function p(){byId("helperMissing").hidden=!0,setDisabled("connectSerialBtn",!0),webSerialAvailable()?h(createWebSerialTransport(),"Using the browser's Web Serial."):(setText("serialLinkStatus","Looking for Voyager Link on this computer..."),findHelper().then((function(e){if(byId("serialLinkStatus")){if(!e)return setText("serialLinkStatus","Voyager Link is not running."),void(byId("helperMissing").hidden=!1);h(createHelperTransport(e),"Connected to Voyager Link "+e.version+"."),g()}})))}function h(s,r){(e=s).onClose((function(e){t&&(t=!1,setText("serialStatus","Disconnected: "+e),n&&y(!1,"Serial link lost: "+e,!0),k())})),setText("serialLinkStatus",r),byId("serialPortField").hidden=!s.needsPortList,byId("refreshPortsBtn").hidden=!s.needsPortList,setDisabled("connectSerialBtn",s.needsPortList)}function g(){e&&e.needsPortList&&e.listPorts().then((function(e){var n=byId("serialPortSelect");if(n){if(n.replaceChildren(),e.sort((function(e,t){return(t.likely?1:0)-(e.likely?1:0)})),e.forEach((function(e){var t=L.toText(e.name)+(e.desc?" - "+L.toText(e.desc):"");e.likely&&(t+=" (Voyager?)");var s=el("option","",t);s.value=L.toText(e.name),n.append(s)})),0===e.length){var s=el("option","","No serial ports found - plug in the device");s.value="",n.append(s)}setDisabled("connectSerialBtn",0===e.length||t)}}),(function(e){setText("serialStatus","Could not list ports: "+e.message)}))}async function m(){if(e){var n=e.needsPortList?byId("serialPortSelect").value:"";if(!e.needsPortList||n){setDisabled("connectSerialBtn",!0),setText("serialStatus","Connecting...");try{var s=await e.open(n);t=!0,setText("serialStatus","Connected to "+s+" ("+e.label+")")}catch(e){t=!1,setText("serialStatus",e&&"NotFoundError"===e.name?"No port selected":"Connection failed: "+(e&&e.message||"unknown error"))}k()}}}async function b(){n&&y(!1,"Transfer cancelled.",!0),t=!1,e&&await e.close(),setText("serialStatus","Disconnected"),k(),g()}function w(){if(a&&t){i=randomId(),c=[],l="",A();var e=L.buildFileTxInvite(i,a.name,a.size);L.checkPayload(state.username,e).ok?(byId("participantsSection").hidden=!1,setDisabled("inviteBtn",!0),setText("serialSenderStatus","Broadcasting invitation..."),lora_tx("/lora_transmit",e,(function(e){setDisabled("inviteBtn",!1),setText("serialSenderStatus",e.ok?"Invitation delivered. Waiting for a receiver to accept...":"No device acknowledged the invitation ("+e.reason+"). Receivers may still see it; you can broadcast again."),k()}))):alertText("File name too long to announce over LoRa. Rename the file and try again.")}}function v(){var s=x();if(a&&s&&t&&!n){n=!0,f=null,I(),E(0),setText("serialTransferStatus","Preparing "+a.name+"...");var c=new FileReader;c.onerror=function(){y(!1,"Could not read the file.",!1)},c.onload=function(){if(n){var t=new Uint8Array(c.result);ws_send({"request-type":"file_tx_start"}),setTimeout((function(){n&&(setText("serialTransferStatus","Asking "+s.name+" to start..."),lora_tx_retry("/lora_transmit",L.buildFileTxGo(i,s.nonce),2,(function(i){n&&(i.ok?(setText("serialTransferStatus","Connecting to "+s.name+"..."),(o=KERMIT.createSender({file:{name:a.name,size:t.length,data:t},write:e.write,onData:e.onData,timeout:r,onProgress:function(e,t){E(t>0?e/t*100:0),setText("serialTransferStatus","Sending: "+L.formatSize(e)+" / "+L.formatSize(t))},onComplete:function(e,t){o=null,y(e,e?"File sent to "+s.name+".":"Transfer failed: "+(t||"unknown error"),!1)}})).start()):y(!1,"Could not reach "+s.name+": "+i.reason+".",!1))}),(function(){return!n})))}),BRIDGE_SETTLE_MS)}},c.readAsArrayBuffer(a)}}function y(e,t,s){s&&o&&o.cancel(),o=null;var r=n;if(n=!1,u=null,r&&ws_send({"request-type":"file_tx_end"}),byId("serial_step_result")){byId("serial_step_progress").hidden=!0,byId("serial_step_result").hidden=!1;var a=byId("serialResultMessage");a.textContent=t,a.classList.toggle("text-ok",e),a.classList.toggle("text-bad",!e),byId("serialDownloadBtn").hidden=!(e&&f)}}function T(){f&&save_blob(new Blob([f]),_||"Voyager_Serial_Download")}function S(){i="",c=[],l="",d=[],u=null,f=null,byId("serial_step_result").hidden=!0,byId("serial_step_progress").hidden=!0,byId("serialDownloadBtn").hidden=!0,byId("participantsSection").hidden=!0,setText("serialSenderStatus",""),setText("serialReceiverStatus",""),M(),k()}function x(){for(var e=0;e<c.length;e++)if(c[e].nonce===l)return c[e];return null}function k(){if(byId("serial_step_role")){var r=n||!byId("serial_step_result").hidden;byId("serial_step_role").disabled=!t||n,byId("serial_step_sender").hidden=r||!t||"sender"!==s,byId("serial_step_receiver").hidden=r||!t||"receiver"!==s,byId("disconnectSerialBtn").hidden=!t,setDisabled("connectSerialBtn",t||!e||e.needsPortList&&!byId("serialPortSelect").value),setDisabled("serialPortSelect",t),setDisabled("inviteBtn",!a||!t),setDisabled("startSerialTransferBtn",!a||!t||!x()),byId("participantsEmpty").hidden=c.length>0,byId("receiverWaiting").hidden=d.length>0,byId("invitationsSection").hidden=0===d.length}}function I(){byId("serial_step_sender").hidden=!0,byId("serial_step_receiver").hidden=!0,byId("serial_step_result").hidden=!0,byId("serial_step_progress").hidden=!1,byId("serial_step_role").disabled=!0}function E(e){var t=byId("serialTransferProgress"),n=Math.max(0,Math.min(100,Number(e)||0));t.style.width=n+"%",t.setAttribute("aria-valuenow",String(Math.round(n)))}function A(){var e=byId("participantList");e&&(e.replaceChildren(),c.forEach((function(t){var n=el("li","spread"),s=el("label","switch"),r=el("input");r.type="radio",r.name="serial_participant",r.checked=t.nonce===l,r.addEventListener("change",(function(){l=t.nonce,k()})),s.append(r,el("span","",t.name||t.mac)),n.append(s),e.append(n)})))}function M(){var e=byId("invitationList");e&&(e.replaceChildren(),d.forEach((function(s){var r=el("li","spread"),o=el("span","");o.append(el("b","",s.fileName)),o.append(document.createTextNode(" from "+s.sender+" ("+L.formatSize(s.size)+")")),r.append(o);var a=el("button","btn primary",u&&u.txId===s.txId?"Joined":"Accept");a.type="button",a.disabled=!!u,a.addEventListener("click",(function(){!function(e){if(t){var s=randomId();u={txId:e.txId,nonce:s,inv:e},M(),setText("serialReceiverStatus","Joining "+e.sender+"'s transfer..."),lora_tx_retry("/lora_transmit",L.buildFileTxJoin(e.txId,s),2,(function(t){u&&u.nonce===s&&!n&&(t.ok?setText("serialReceiverStatus","Joined. Waiting for "+e.sender+" to start the transfer..."):(u=null,M(),setText("serialReceiverStatus","Could not reach "+e.sender+": "+t.reason+".")))}))}else alertText("Connect the serial port first.")}(s)})),r.append(a),e.append(r)})),k())}return{init:function(){o&&o.cancel(),o=null,e&&e.close(),e=null;var h=d;t=!1,n=!1,s="sender",a=null,i="",c=[],l="",d=[],u=null,f=null,_="",d=h,byId("helperDownloadLink").href=HELPER_DOWNLOAD_URL,byId("helperRetryBtn").addEventListener("click",p),byId("connectSerialBtn").addEventListener("click",m),byId("refreshPortsBtn").addEventListener("click",g),byId("disconnectSerialBtn").addEventListener("click",b),byId("inviteBtn").addEventListener("click",w),byId("startSerialTransferBtn").addEventListener("click",v),byId("cancelSerialTransferBtn").addEventListener("click",(function(){y(!1,"Transfer cancelled.",!0)})),byId("serialDownloadBtn").addEventListener("click",T),byId("serialResetBtn").addEventListener("click",S),document.querySelectorAll('input[name="serial_role"]').forEach((function(e){e.addEventListener("change",(function(){s="receiver"===e.value?"receiver":"sender",k()}))}));var x=byId("serialSendFile");x.addEventListener("change",(function(){a=x.files&&x.files[0]||null,i="",c=[],l="",byId("participantsSection").hidden=!0,setText("serialSenderStatus",""),k()})),get_config("lora_config.json").then((function(e){r=L.kermitTimeoutMs(e)}),(function(){})),M(),k(),p()},handleLoraAction:function(t){"file_tx_invite"===t.action?function(e){if(!e.txId)return;for(var t=0;t<d.length;t++)if(d[t].txId===e.txId)return;d.push({txId:e.txId,sender:e.sender,mac:e.mac,fileName:e.fileName||"file",size:Number(e.size)||0}),byId("invitationList")&&(M(),k())}(t):"file_tx_join"===t.action?function(e){if(!i||e.txId!==i||!e.nonce||n)return;for(var t=0;t<c.length;t++)if(c[t].nonce===e.nonce)return;c.push({name:e.sender,mac:e.mac,nonce:e.nonce}),l||(l=e.nonce);A(),k()}(t):"file_tx_go"===t.action&&function(t){if(!u||t.txId!==u.txId||n)return;if(t.nonce!==u.nonce)return setText("serialReceiverStatus",u.inv.sender+" chose another receiver for "+u.inv.fileName+"."),u=null,void M();s=u.inv,n=!0,f=null,_=s.fileName,I(),E(0),setText("serialTransferStatus","Starting to receive "+s.fileName+" from "+s.sender+"..."),ws_send({"request-type":"file_tx_start"}),setTimeout((function(){n&&(o=KERMIT.createReceiver({write:e.write,onData:e.onData,timeout:r,onFileStart:function(e){setText("serialTransferStatus","Receiving "+(_=e||s.fileName)+"...")},onProgress:function(e,t){var n=t>0?t:s.size;E(n>0?e/n*100:0),setText("serialTransferStatus","Receiving: "+L.formatSize(e)+" / "+L.formatSize(n))},onComplete:function(e,t,n){o=null,e&&t&&(f=t),y(e&&!!t,e?"Received "+_+" ("+L.formatSize(t?t.length:0)+").":"Receive failed: "+(n||"unknown error"),!1)}})).start()}),BRIDGE_SETTLE_MS);var s}(t)}}}();
+/*
+ * Project Voyager web UI - DOM, network and socket wiring.
+ * Pure logic lives in lib.js (VoyagerLib), which index.html loads first.
+ * Plain browser APIs only (fetch, DOM, <dialog>): no libraries.
+ *
+ * Rule: anything that came from the device or over the radio (names, messages,
+ * SSIDs, file names, alerts, debug lines) goes into the DOM with textContent,
+ * .value or DOM nodes. Never concatenate it into HTML.
+ */
+"use strict";
+
+const L = VoyagerLib;
+
+// UI timing constants (milliseconds)
+const AJAX_TIMEOUT_MS = 10000;
+const DEBUG_MAX_CHARS = 20000;
+const WS_RECONNECT_DELAY_MS = 1000;
+const SSE_RECONNECT_DELAY_MS = 2000;
+const SCAN_TIMEOUT_MS = 20000;
+const REDIRECT_DELAY_MS = 10000;
+const MODAL_FADE_MS = 300;
+const RETRY_DELAY_MS = 1000;
+const URL_REVOKE_DELAY_MS = 1000;
+
+// lib.js returns these class names; the stylesheet uses shorter ones.
+const BAR_CLASS = { "bg-success": "ok", "bg-warning": "warn", "bg-danger": "bad", "bg-info": "info" };
+const BAR_CLASSES = ["ok", "warn", "bad", "info"];
+const WIFI_CLASS = {
+  "list-group-item-success": "good",
+  "list-group-item-primary": "fair",
+  "list-group-item-warning": "weak",
+  "list-group-item-danger": "poor",
+};
+
+const state = {
+  socket: null,
+  events: null,
+  hostnameUrl: "",
+  username: "",
+  serialMode: false,
+  msgAck: true, // dashboard "Wait for acknowledgement" switch
+  sensorMode: false, // sensor broadcast is on: no serial bridge, no file transfer
+  sensorCfg: null, // last WS sensor_config
+  sensorPins: { io: [], in: [], adc: [] },
+  sensorLocal: null, // { readings, time } from WS sensor_data
+  sensorReadTimer: null, // "Read now" answer timeout
+  sensorRx: [], // newest first: { key, sender, name, typeLabel, text, ok, time }
+  setupMode: false,
+  signInRequired: false,
+  sessionRequest: null,
+  connectedOnce: false,
+  lastDebugKey: null,
+  scanTimer: null,
+  txActive: 0,
+  scanning: false,
+};
+
+let promptModal = null;
+let alertModal = null;
+let loadingModal = null;
+
+const txTracker = L.createTxTracker({
+  setTimeout: (fn, ms) => window.setTimeout(fn, ms),
+  clearTimeout: (t) => window.clearTimeout(t),
+});
+
+/* ------------------------------------------------------------------ */
+/* DOM and HTTP helpers                                                */
+/* ------------------------------------------------------------------ */
+
+function byId(id) {
+  return document.getElementById(id);
+}
+
+function setText(id, text) {
+  const el = byId(id);
+  if (el) el.textContent = text;
+}
+
+function setValue(id, value) {
+  const el = byId(id);
+  if (el) el.value = value;
+}
+
+function getValue(id) {
+  const el = byId(id);
+  return el ? el.value || "" : "";
+}
+
+function setDisabled(id, disabled) {
+  const el = byId(id);
+  if (el) el.disabled = disabled;
+}
+
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+// fetch() wrapper. Resolves {status, body} on 2xx; rejects with
+// {status, statusText, responseText} otherwise (status 0 = unreachable).
+// opts: {method, data (object -> query string or form body), as: "json"|"text"}.
+function request(url, opts) {
+  opts = opts || {};
+  const method = opts.method || "GET";
+  const init = { method: method, credentials: "same-origin" };
+  if (opts.data) {
+    const params = new URLSearchParams(opts.data);
+    if (method === "GET") url += (url.indexOf("?") < 0 ? "?" : "&") + params.toString();
+    else init.body = params;
+  }
+  const ctrl = new AbortController();
+  init.signal = ctrl.signal;
+  const timer = setTimeout(function () {
+    ctrl.abort();
+  }, AJAX_TIMEOUT_MS);
+
+  return fetch(url, init)
+    .then(
+      function (res) {
+        return res.text().then(function (text) {
+          return { status: res.status, text: text };
+        });
+      },
+      function (e) {
+        throw { status: 0, statusText: e && e.name === "AbortError" ? "timeout" : "error", responseText: "" };
+      }
+    )
+    .then(function (r) {
+      clearTimeout(timer);
+      if (r.status < 200 || r.status >= 300) {
+        // 403 {"error":"setup_required"} from any endpoint -> set-password screen.
+        if (r.status === 403) {
+          const body = L.safeJsonParse(r.text);
+          if (body && body.error === "setup_required") show_setup_screen();
+        }
+        throw { status: r.status, statusText: "error", responseText: r.text };
+      }
+      if (opts.as !== "json") return { status: r.status, body: r.text };
+      const body = L.safeJsonParse(r.text);
+      if (body === null && r.text.trim() !== "null")
+        throw { status: r.status, statusText: "parsererror", responseText: r.text };
+      return { status: r.status, body: body };
+    })
+    .catch(function (err) {
+      clearTimeout(timer);
+      throw err;
+    });
+}
+
+// Native <dialog> with the fade/slide animation. Static dialogs ignore Esc
+// and backdrop clicks. onHidden runs after every close.
+function createModal(dialog, onHidden) {
+  const isStatic = dialog.hasAttribute("data-static");
+  let hideTimer = null;
+
+  dialog.tabIndex = -1; // focus the dialog itself, not its first button
+
+  function show() {
+    clearTimeout(hideTimer);
+    if (!dialog.open) {
+      dialog.showModal();
+      dialog.focus();
+    }
+    requestAnimationFrame(function () {
+      dialog.classList.add("in");
+    });
+  }
+  function hide() {
+    if (!dialog.open) return;
+    dialog.classList.remove("in");
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () {
+      dialog.close();
+    }, MODAL_FADE_MS);
+  }
+
+  dialog.addEventListener("cancel", function (ev) {
+    ev.preventDefault(); // Esc: animate out ourselves (or not at all when static)
+    if (!isStatic) hide();
+  });
+  dialog.addEventListener("click", function (ev) {
+    // A click on the dialog itself (not its content) is a backdrop click.
+    if (!isStatic && ev.target === dialog) hide();
+  });
+  dialog.addEventListener("close", function () {
+    dialog.classList.remove("in");
+    if (onHidden) onHidden();
+  });
+  dialog.querySelectorAll("[data-dismiss]").forEach(function (b) {
+    b.addEventListener("click", hide);
+  });
+  return { show: show, hide: hide };
+}
+
+/* ------------------------------------------------------------------ */
+/* Boot                                                                */
+/* ------------------------------------------------------------------ */
+
+document.addEventListener("DOMContentLoaded", function () {
+  // A dismissed prompt must not leave a stale Proceed handler behind.
+  promptModal = createModal(byId("promptModal"), function () {
+    byId("promptModelProceed").onclick = null;
+  });
+  alertModal = createModal(byId("alertModal"));
+  loadingModal = createModal(byId("loadingModal"));
+
+  byId("setup_form").addEventListener("submit", submit_setup);
+
+  const toggler = byId("nav_toggler");
+  toggler.addEventListener("click", function () {
+    const open = byId("nav_menu").classList.toggle("open");
+    toggler.setAttribute("aria-expanded", String(open));
+  });
+  document.querySelectorAll("#nav_menu [data-page]").forEach(function (a) {
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      PAGES[a.getAttribute("data-page")]();
+    });
+  });
+
+  get_hostname();
+  check_auth();
+});
+
+function check_auth() {
+  set_loading("Connecting...");
+  request("/api/auth/status", { as: "json" }).then(
+    function (r) {
+      const s = r.body;
+      if (s && s.set === false) show_setup_screen();
+      else if (s && s.set === true) start_session();
+      else boot_error("The device sent an unexpected auth status.");
+    },
+    function (err) {
+      boot_error("Could not reach the device (" + describe_err(err) + ").\nReload the page to retry.");
+    }
+  );
+}
+
+// GET /api/session (Contract 2) brings up the browser's Digest prompt and makes
+// the device set the HttpOnly vsid cookie that authenticates WS and SSE.
+// WS/SSE are opened only after it succeeds.
+function start_session() {
+  refresh_session().then(
+    function () {
+      init_socket();
+      init_events();
+    },
+    function (err) {
+      if (state.setupMode || err.status === 401) return; // handled in refresh_session
+      boot_error(
+        "Could not start a session with the device (" + describe_err(err) + ").\nReload the page to retry."
+      );
+    }
+  );
+}
+
+// One /api/session request at a time; concurrent callers share it.
+function refresh_session() {
+  if (state.sessionRequest) return state.sessionRequest;
+  const req = request("/api/session", { as: "json" });
+  state.sessionRequest = req;
+  req.then(
+    function () {
+      state.sessionRequest = null;
+    },
+    function (err) {
+      state.sessionRequest = null;
+      if (err.status === 401 && !state.setupMode) {
+        state.signInRequired = true;
+        boot_error("Sign-in is required. Reload the page and enter the admin password.");
+      }
+    }
+  );
+  return req;
+}
+
+function boot_error(msg) {
+  hide_loading();
+  byId("main_content").replaceChildren(el("p", "text-bad pre-line", msg));
+}
+
+function get_hostname() {
+  request("/hostname").then(
+    function (r) {
+      const name = String(r.body || "").trim();
+      if (/^[A-Za-z0-9-]{1,63}$/.test(name)) {
+        state.hostnameUrl = "http://" + name + ".local/";
+        byId("project_title").setAttribute("href", state.hostnameUrl);
+      }
+    },
+    function () {}
+  );
+}
+
+function redirect_home() {
+  window.location.replace(state.hostnameUrl || "/");
+}
+
+function schedule_redirect() {
+  setTimeout(redirect_home, REDIRECT_DELAY_MS);
+}
+
+/* ------------------------------------------------------------------ */
+/* First-boot password setup / admin password change (Contract 2)      */
+/* ------------------------------------------------------------------ */
+
+function show_setup_screen() {
+  if (state.setupMode) return;
+  state.setupMode = true;
+  if (state.socket) state.socket.close();
+  if (state.events) {
+    state.events.close();
+    state.events = null;
+  }
+  hide_loading();
+  ["main_nav", "main_content", "status_panel"].forEach(function (id) {
+    byId(id).hidden = true;
+  });
+  byId("setup_screen").hidden = false;
+  byId("setup_pass1").focus();
+}
+
+function submit_setup(ev) {
+  ev.preventDefault();
+  const p1 = getValue("setup_pass1");
+  const p2 = getValue("setup_pass2");
+  if (!L.validatePassword(p1)) {
+    setText("setup_error", "The password must be 8-63 characters.");
+    return;
+  }
+  if (p1 !== p2) {
+    setText("setup_error", "The passwords don't match.");
+    return;
+  }
+  setText("setup_error", "");
+  setDisabled("setup_submit", true);
+  request("/api/auth/setup", { method: "POST", data: { password: p1 } }).then(
+    function () {
+      window.location.reload();
+    },
+    function (err) {
+      setDisabled("setup_submit", false);
+      if (err.status === 409) window.location.reload(); // already set elsewhere
+      else if (err.status === 400) setText("setup_error", "The device rejected the password (8-63 characters).");
+      else setText("setup_error", "Could not set the password (" + describe_err(err) + ").");
+    }
+  );
+}
+
+function change_admin_password() {
+  const p1 = getValue("admin_pass1");
+  const p2 = getValue("admin_pass2");
+  if (!L.validatePassword(p1)) {
+    alertText("The admin password must be 8-63 characters.");
+    return;
+  }
+  if (p1 !== p2) {
+    alertText("The passwords don't match.");
+    return;
+  }
+  request("/api/auth/change", { method: "POST", data: { password: p1 } }).then(
+    function () {
+      setValue("admin_pass1", "");
+      setValue("admin_pass2", "");
+      alertText(
+        "Admin password changed.\nYour browser will ask you to sign in again with the new password."
+      );
+    },
+    function (err) {
+      if (err.status === 400) alertText("The device rejected the password (8-63 characters).");
+      else if (err.status === 401) alertText("Not signed in. Reload the page and sign in first.");
+      else alertText("Could not change the password (" + describe_err(err) + ").");
+    }
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Small UI helpers                                                    */
+/* ------------------------------------------------------------------ */
+
+// Plain text only: safe for anything that came from the device or the radio.
+function alertText(msg) {
+  setText("alert_body", L.toText(msg));
+  alertModal.show();
+}
+
+// Fixed, trusted strings that need markup such as <br>. Never pass remote text.
+function alertHtml(html) {
+  byId("alert_body").innerHTML = html;
+  alertModal.show();
+}
+
+function confirm_prompt(title, body, onProceed) {
+  setText("promptModalLabel", title);
+  setText("prompt_body", body);
+  byId("promptModelProceed").onclick = function () {
+    byId("promptModelProceed").onclick = null;
+    promptModal.hide();
+    onProceed();
+  };
+  promptModal.show();
+}
+
+function set_loading(msg) {
+  setText("loading_model_body", msg);
+  loadingModal.show();
+}
+
+function hide_loading() {
+  loadingModal.hide();
+}
+
+function render_kv(id, rows) {
+  const box = byId(id);
+  box.replaceChildren();
+  rows.forEach(function (row, i) {
+    if (i > 0) box.append(el("br"));
+    box.append(document.createTextNode(row[0] + ": "));
+    box.append(el("b", "", L.toText(row[1])));
+  });
+}
+
+function set_bar_class(bar, cls) {
+  BAR_CLASSES.forEach(function (c) {
+    bar.classList.remove(c);
+  });
+  if (cls) bar.classList.add(cls);
+}
+
+// Status LEDs in the top bar. cls: "on" | "warn" | "bad" | "busy" | "" (off).
+const LED_CLASSES = ["on", "warn", "bad", "busy"];
+const ledTimers = {};
+function set_led(id, cls) {
+  const led = byId(id);
+  if (!led) return;
+  clearTimeout(ledTimers[id]);
+  LED_CLASSES.forEach(function (c) {
+    led.classList.remove(c);
+  });
+  if (cls) led.classList.add(cls);
+}
+// Light an LED for ms, then go back to restoreCls.
+function flash_led(id, cls, ms, restoreCls) {
+  set_led(id, cls);
+  ledTimers[id] = setTimeout(function () {
+    set_led(id, restoreCls || "");
+  }, ms);
+}
+
+function tx_led_begin() {
+  state.txActive++;
+  set_led("led_tx", "busy");
+}
+function tx_led_end(ok) {
+  state.txActive = Math.max(0, state.txActive - 1);
+  flash_led("led_tx", ok ? "on" : "bad", ok ? 1500 : 3000, state.txActive > 0 ? "busy" : "");
+}
+
+function rx_led_blink() {
+  flash_led("led_rx", "on", 400);
+}
+
+function describe_err(err) {
+  if (!err) return "unknown error";
+  if (err.statusText === "timeout") return "timed out";
+  if (err.status === 0) return "device unreachable";
+  return "HTTP " + err.status;
+}
+
+function get_config(name) {
+  if (!L.isAllowedConfigName(name)) return Promise.reject({ status: 0 });
+  return request("/api/config", { data: { name: name }, as: "json" }).then(function (r) {
+    return r.body;
+  });
+}
+
+function set_fieldsets_disabled(cls, disabled) {
+  document.querySelectorAll("." + cls).forEach(function (f) {
+    f.disabled = disabled;
+  });
+}
+
+// Locks: .lora_transmission (dashboard messaging) while the LoRa-serial bridge owns
+// the radio link (serial mode).
+// Sensor broadcast mode (Sensors tab) switches the serial bridge and file transfer off.
+function refresh_locks() {
+  set_fieldsets_disabled("lora_transmission", state.serialMode);
+  setDisabled("lora_to_serial", state.sensorMode);
+  ["sensor_mode_note", "file_sensor_note"].forEach(function (id) {
+    const note = byId(id);
+    if (note) note.hidden = !state.sensorMode;
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* sensors.js (Sensors page) is loaded on demand                       */
+/* ------------------------------------------------------------------ */
+
+// The device serves several simultaneous downloads unreliably, so sensors.js is
+// not part of the initial page load: it is fetched once the WebSocket is up.
+// with_sensors(fn) runs fn as soon as the file is there (immediately if it is).
+const SENSORS_JS_TIMEOUT_MS = 8000;
+const sensorsScript = { ready: false, loading: false, waiting: [] };
+
+function with_sensors(fn) {
+  if (sensorsScript.ready) {
+    fn();
+    return;
+  }
+  sensorsScript.waiting.push(fn);
+  if (sensorsScript.loading) return;
+  sensorsScript.loading = true;
+  const tag = document.createElement("script");
+  let settled = false;
+  const finish = function (ok) {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    sensorsScript.loading = false;
+    if (!ok) {
+      tag.remove(); // abandons a download that hung; the next caller retries
+      sensorsScript.waiting = [];
+      return;
+    }
+    sensorsScript.ready = true;
+    const run = sensorsScript.waiting;
+    sensorsScript.waiting = [];
+    run.forEach(function (f) {
+      f();
+    });
+  };
+  const timer = setTimeout(function () {
+    finish(false);
+  }, SENSORS_JS_TIMEOUT_MS);
+  tag.onload = function () {
+    finish(true);
+  };
+  tag.onerror = function () {
+    finish(false);
+  };
+  tag.src = "sensors.js";
+  document.head.appendChild(tag);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pages                                                               */
+/* ------------------------------------------------------------------ */
+
+function load_page(url, navId, after) {
+  document.querySelectorAll("#nav_menu a").forEach(function (a) {
+    a.classList.remove("active");
+  });
+  if (navId) byId(navId).classList.add("active");
+  request(url).then(
+    function (r) {
+      // Static page fragments shipped in LittleFS (or the device's OTA form).
+      byId("main_content").innerHTML = r.body;
+      refresh_locks();
+      if (after) after();
+    },
+    function (err) {
+      if (state.setupMode) return;
+      byId("main_content").replaceChildren(
+        el("p", "text-bad", "Could not load the page (" + describe_err(err) + ").")
+      );
+    }
+  );
+}
+
+function dashboard() {
+  load_page("dashboard.html", "navbar-dashboard", function () {
+    setValue("username", state.username);
+    byId("lora_to_serial").checked = state.serialMode;
+    byId("lora_msg_ack").checked = state.msgAck;
+    get_config("lora_serial.json").then(function (cfg) {
+      state.serialMode = !!(cfg && cfg.lora_serial);
+      const sw = byId("lora_to_serial");
+      if (sw) sw.checked = state.serialMode;
+      refresh_locks();
+    }, function () {});
+    ws_send({ "request-type": "get_username" }, true);
+    request_net_status();
+  });
+}
+
+// Dashboard "LoRa network" panel: refreshed every 5 s while the dashboard is shown.
+let netStatusTimer = null;
+function request_net_status() {
+  if (netStatusTimer) clearTimeout(netStatusTimer);
+  netStatusTimer = null;
+  if (!byId("net_status")) return; // left the dashboard
+  ws_send({ "request-type": "get_net_status" }, true);
+  netStatusTimer = setTimeout(request_net_status, 5000);
+}
+
+function render_net_status(d) {
+  const box = byId("net_status");
+  if (!box) return;
+  const s = L.parseNetStatus(d);
+  if (!s) return;
+  box.textContent = s.active
+    ? "Joined: a PC uses this board as " + s.ip + " (" + s.tx + " packets out, " + s.rx + " in, " + s.drop + " dropped)."
+    : "This board's address is " + s.ip + ". No PC has joined through it.";
+  const ul = byId("net_peers");
+  ul.replaceChildren();
+  s.peers.forEach(function (p) {
+    const li = el("li", "spread");
+    li.append(el("span", "", p.ip), el("span", "hint", p.rssi + " dBm, " + p.age + " s ago"));
+    ul.append(li);
+  });
+  if (s.peers.length === 0) ul.append(el("li", "hint", "No other network nodes heard yet."));
+}
+
+function wifi() {
+  load_page("wifi.html", "navbar-wifi", function () {
+    get_config("wifi_config.json").then(function (cfg) {
+      const ssid = L.toText(cfg && cfg.wifi_ssid);
+      const mode = L.toText(cfg && cfg.wifi_function);
+      setText("wifi_ssid_name", ssid + (mode ? " (" + mode + ")" : ""));
+    }, function () {});
+  });
+}
+
+function lora() {
+  load_page("lora.html", "navbar-lora", function () {
+    generate_sync_word();
+    get_config("lora_config.json").then(set_lora_config, function () {});
+    get_config("config_list.json").then(function (list) {
+      if (!Array.isArray(list)) return;
+      const sel = byId("lora_config");
+      if (!sel) return;
+      list.forEach(function (item) {
+        const value = L.toText(item && item.value);
+        if (L.isLoraPreset(value)) sel.add(new Option(L.toText(item.name), value));
+      });
+    }, function () {});
+  });
+}
+
+function update() {
+  load_page("/update", "navbar-update", function () {
+    const title = el("h2", "panel-title", "Firmware Update");
+    title.append(el("small", "", "Over-the-air"));
+    byId("main_content").prepend(title);
+  });
+}
+
+function restart() {
+  confirm_prompt("Device Restart", "Are you sure you want to restart the device?", function () {
+    ws_send({ "request-type": "restart_device" });
+  });
+}
+
+function reset() {
+  confirm_prompt(
+    "Device Reset",
+    "Are you sure you want to reset the device? WiFi, LoRa settings, the username and the admin password go back to factory defaults.",
+    function () {
+      if (ws_send({ "request-type": "reset_device" })) schedule_redirect();
+    }
+  );
+}
+
+function file_transfer() {
+  load_page("file_transfer.html", "navbar-file-transfer", function () {
+    serialTransfer.init();
+  });
+}
+
+// Navbar data-page -> handler.
+const PAGES = {
+  dashboard: dashboard,
+  file_transfer: file_transfer,
+  sensors: function () {
+    with_sensors(function () {
+      sensors();
+    });
+  },
+  wifi: wifi,
+  lora: lora,
+  update: update,
+  restart: restart,
+  reset: reset,
+};
+
+/* ------------------------------------------------------------------ */
+/* WebSocket (Contract 3)                                              */
+/* ------------------------------------------------------------------ */
+
+function init_socket() {
+  if (state.setupMode) return;
+  const proto = window.location.protocol === "https:" ? "wss://" : "ws://";
+  const ws = new WebSocket(proto + window.location.host + "/ws");
+  let opened = false;
+  state.socket = ws;
+
+  ws.onmessage = function (event) {
+    const data = L.safeJsonParse(event.data);
+    if (!data) return;
+    try {
+      handle_ws_message(data);
+    } catch (e) {
+      console.log(e);
+    }
+  };
+  ws.onopen = function () {
+    opened = true;
+    set_led("led_ws", "on");
+    console.log("Connected to web sockets...");
+    hide_loading();
+    ws_send({ "request-type": "get_username" }, true);
+    ws_send({ "request-type": "get_serial_mode" }, true);
+    with_sensors(function () {
+      ws_send({ "request-type": "get_sensor_config" }, true);
+    });
+    // A scan result broadcast while we were reconnecting would be lost: ask for
+    // the device's cached one (Contract 3 get_wifi_scan; no reply if none yet).
+    if (state.scanning) ws_send({ "request-type": "get_wifi_scan" }, true);
+    if (!state.connectedOnce) {
+      state.connectedOnce = true;
+      dashboard();
+    }
+  };
+  ws.onclose = function () {
+    if (state.socket !== ws) return;
+    state.socket = null;
+    set_led("led_ws", "bad");
+    if (state.setupMode || state.signInRequired) return;
+    set_loading("Connecting...");
+    // A handshake that never opened is most likely an auth failure (e.g. the
+    // device rebooted and forgot the vsid session): get a new session first.
+    reconnect_socket(!opened);
+  };
+  ws.onerror = function () {
+    console.log("Error in websockets");
+  };
+}
+
+function reconnect_socket(needSession) {
+  setTimeout(function () {
+    if (state.setupMode || state.signInRequired || state.socket) return;
+    if (!needSession) {
+      init_socket();
+      return;
+    }
+    refresh_session().then(init_socket, function (err) {
+      if (state.setupMode || err.status === 401) return;
+      reconnect_socket(true); // device still down: keep trying
+    });
+  }, WS_RECONNECT_DELAY_MS);
+}
+
+function ws_send(obj, quiet) {
+  if (!state.socket || state.socket.readyState !== WebSocket.OPEN) {
+    if (!quiet) alertText("Not connected to the device. Wait for the connection and retry.");
+    return false;
+  }
+  state.socket.send(JSON.stringify(obj));
+  return true;
+}
+
+function handle_ws_message(data) {
+  switch (data.response_type) {
+    case "tx_started":
+      txTracker.started(data);
+      break;
+    case "tx_result":
+      txTracker.resolve(data);
+      break;
+    case "lora_rx":
+      rx_led_blink();
+      handle_lora_rx(L.parseLoraRx(data.lora_msg));
+      break;
+    case "wifi_scan":
+      render_wifi_scan(L.parseWifiScan(data));
+      break;
+    case "alert":
+      alertText(data.alert_msg);
+      break;
+    case "set_uname":
+      state.username = L.toText(data.uname);
+      setValue("username", state.username);
+      break;
+    case "net_status":
+      render_net_status(data);
+      break;
+    case "sensor_config":
+      with_sensors(function () {
+        on_sensor_config(data);
+      });
+      break;
+    case "sensor_data":
+      state.sensorLocal = { readings: L.parseSensorData(data.data), time: new Date() };
+      with_sensors(function () {
+        render_sensor_local();
+      });
+      break;
+    case "serial_mode": {
+      state.serialMode = data.value === true || data.value === "true" || data.value === 1;
+      const sw = byId("lora_to_serial");
+      if (sw) sw.checked = state.serialMode;
+      refresh_locks();
+      break;
+    }
+    default:
+      break;
+  }
+}
+
+function handle_lora_rx(msg) {
+  if (!msg) return;
+  if (msg.packType === "msg") {
+    add_message(msg.sender, msg.text, false);
+    return;
+  }
+  if (msg.packType === "sensor") {
+    with_sensors(function () {
+      on_sensor_rx(msg);
+    });
+    return;
+  }
+  if (msg.action === "sos") alertText("User " + msg.sender + " has sent a SOS request.");
+  // Serial (Kermit) transfer handshake. Invites are kept even while another page is
+  // shown, so they are listed when the user opens File Transfer.
+  else if (msg.action.indexOf("file_tx_") === 0) serialTransfer.handleLoraAction(msg);
+}
+
+function add_message(sender, text, own) {
+  const li = el("li", own ? "pre-wrap own" : "pre-wrap");
+  const now = new Date();
+  const ts = el("time", "ts", now.toTimeString().slice(0, 8));
+  ts.dateTime = now.toISOString();
+  li.append(ts, el("b", "", sender));
+  li.append(document.createTextNode(" : " + text));
+  byId("lora_rx_msg").prepend(li);
+}
+
+/* ------------------------------------------------------------------ */
+/* Server-sent events (Contract 4)                                     */
+/* ------------------------------------------------------------------ */
+
+function init_events() {
+  if (state.setupMode || state.events) return;
+  const source = new EventSource("/rawEvents");
+  state.events = source;
+  source.addEventListener("open", function () {
+    set_led("led_sse", "on");
+    console.log("Events Connected");
+  });
+  source.addEventListener("error", function () {
+    // CONNECTING: the browser is retrying by itself. CLOSED: the server refused
+    // the stream (e.g. 401, session gone), so get a new session and reopen.
+    if (source.readyState !== EventSource.CLOSED) {
+      set_led("led_sse", "warn");
+      console.log("Events Disconnected");
+      return;
+    }
+    set_led("led_sse", "bad");
+    source.close();
+    if (state.events === source) state.events = null;
+    reconnect_events();
+  });
+
+  source.addEventListener("WIFI_DATA", function (e) {
+    const d = L.safeJsonParse(e.data);
+    const label = L.wifiLabel(d);
+    if (label === null) return;
+    setText("wifi_quality", label);
+    const bars = L.wifiBars(d);
+    const sig = byId("wifi_bars");
+    if (sig && bars) {
+      sig.setAttribute("data-level", String(bars.level));
+      sig.setAttribute("data-mode", bars.mode);
+    }
+  });
+
+  source.addEventListener("RAM_DATA", function (e) {
+    const d = L.safeJsonParse(e.data);
+    const h = d ? L.heapStatus(d.free_heap, d.heap_size) : null;
+    if (!h) return;
+    byId("ram_ratio").replaceChildren(
+      el("b", "", h.percent + "%"),
+      document.createTextNode(" (" + h.free + "/" + h.size + ")")
+    );
+    const bar = byId("heap_progress_bar");
+    set_bar_class(bar, BAR_CLASS[h.cls]);
+    bar.style.width = h.percent + "%";
+  });
+
+  source.addEventListener("DEBUG", function (e) {
+    const ev = L.parseSseData(e.data);
+    if (!ev || ev.data === "") return;
+    // Drop only an exact repeat: several different lines can share one millis value.
+    const key = ev.millis + "|" + ev.data;
+    if (ev.millis !== undefined && key === state.lastDebugKey) return;
+    state.lastDebugKey = key;
+    const box = byId("debug_textarea");
+    const now = new Date();
+    const stamp = now.toTimeString().slice(0, 8) + "." + String(now.getMilliseconds()).padStart(3, "0");
+    const text = stamp + " > " + ev.data + "\n" + (box.value || "");
+    box.value = text.length > DEBUG_MAX_CHARS ? text.slice(0, DEBUG_MAX_CHARS) : text;
+  });
+}
+
+function reconnect_events() {
+  setTimeout(function () {
+    if (state.setupMode || state.signInRequired || state.events) return;
+    refresh_session().then(init_events, function (err) {
+      if (state.setupMode || err.status === 401) return;
+      reconnect_events();
+    });
+  }, SSE_RECONNECT_DELAY_MS);
+}
+
+/* ------------------------------------------------------------------ */
+/* LoRa TX (Contract 2: 202 {id}; Contract 3: tx_result)               */
+/* ------------------------------------------------------------------ */
+
+function tx_http_error(err) {
+  switch (err.status) {
+    case 400:
+      return { ok: false, fatal: true, reason: "the device rejected the request (400)" };
+    case 413:
+      return { ok: false, fatal: true, reason: "message too long" };
+    case 503:
+      return { ok: false, fatal: false, reason: "device busy, retry" };
+    case 401:
+      return { ok: false, fatal: true, reason: "not signed in" };
+    case 403:
+      return { ok: false, fatal: true, reason: "forbidden (403)" };
+    default:
+      return { ok: false, fatal: false, reason: describe_err(err) };
+  }
+}
+
+function tx_timeout_reason(phase) {
+  return phase === "sending"
+    ? "no result from the device after it started sending"
+    : "still waiting in the device's send queue after " + L.TX_QUEUE_TIMEOUT_MS / 60000 + " min";
+}
+
+// cb({ok, fatal, reason, akn, username}); called exactly once.
+// onState(state) (optional): "queued" after the 202, "sending" on tx_started (Contract 3).
+// noAck (optional): broadcast once, don't wait for the receiver's acknowledgement.
+function lora_tx(url, payload, cb, onState, noAck) {
+  tx_led_begin();
+  const done = cb;
+  cb = function (r) {
+    tx_led_end(r.ok);
+    done(r);
+  };
+  const form = { data: payload };
+  if (noAck) form.ack = "0";
+  request(url, { method: "POST", data: form, as: "json" }).then(
+    function (r) {
+      const body = r.body;
+      if (r.status !== 202 || !body || body.id === undefined || body.id === null) {
+        cb({ ok: false, fatal: false, reason: "unexpected response from the device" });
+        return;
+      }
+      // body.queued (optional) is accepted but not needed: tx_started says when sending begins.
+      txTracker.register(body.id, function (t) {
+        cb({
+          ok: t.akn === 1,
+          fatal: false,
+          akn: t.akn,
+          username: t.username,
+          reason: t.timeout
+            ? tx_timeout_reason(t.phase)
+            : t.akn === 1
+            ? ""
+            : noAck
+            ? "the radio was busy"
+            : "not acknowledged by the receiver",
+        });
+      }, onState);
+    },
+    function (err) {
+      cb(tx_http_error(err));
+    }
+  );
+}
+
+// lora_tx with up to `retries` more attempts (serial-transfer handshake messages).
+// isCancelled (optional): checked before each retry; a cancel ends with reason "cancelled".
+function lora_tx_retry(url, payload, retries, cb, isCancelled, onState) {
+  lora_tx(url, payload, function (r) {
+    if (r.ok || r.fatal || retries <= 0) cb(r);
+    else if (isCancelled && isCancelled()) cb({ ok: false, fatal: true, reason: "cancelled" });
+    else
+      setTimeout(function () {
+        lora_tx_retry(url, payload, retries - 1, cb, isCancelled, onState);
+      }, RETRY_DELAY_MS);
+  }, onState);
+}
+
+function tx_state_text(txState) {
+  return txState === "queued" ? "Waiting in queue..." : "Sending...";
+}
+
+function send_lora() {
+  const box = byId("lora_msg");
+  const msg = box.value || "";
+  if (msg.trim() === "") return;
+  const inner = L.buildTextMessage(msg);
+  const chk = L.checkPayload(state.username, inner);
+  if (!chk.ok) {
+    alertText(
+      "Message too long: " + chk.size + " bytes once wrapped for the radio, the limit is " +
+        chk.max + " bytes.\nShorten it by at least " + (chk.size - chk.max) + " bytes."
+    );
+    return;
+  }
+  const noAck = !state.msgAck;
+  box.readOnly = true;
+  setText("lora_send_status", "Sending...");
+  lora_tx("/lora_transmit", inner, function (r) {
+    box.readOnly = false;
+    if (r.ok) {
+      box.value = "";
+      setText("lora_send_status", noAck ? "Sent (no acknowledgement requested)." : "Delivered.");
+      add_message(r.username || state.username || "You", msg, true);
+    } else {
+      setText("lora_send_status", "");
+      alertText("Message not " + (noAck ? "sent" : "delivered") + ": " + r.reason + ".");
+    }
+  }, function (txState) {
+    setText("lora_send_status", tx_state_text(txState));
+  }, noAck);
+}
+
+function set_msg_ack(val) {
+  state.msgAck = !!val;
+}
+
+function set_username(val) {
+  if (!L.validateUsername(val)) {
+    alertText("The name must be 1-32 characters.");
+    return;
+  }
+  ws_send({ "request-type": "set_username", val: val });
+}
+
+function set_lora_to_serial(val) {
+  state.serialMode = !!val;
+  refresh_locks();
+  ws_send({ "request-type": "set_serial_mode", value: !!val });
+}
+
+/* ------------------------------------------------------------------ */
+/* File transfer                                                       */
+/* ------------------------------------------------------------------ */
+
+function save_blob(blob, filename) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  setTimeout(function () {
+    URL.revokeObjectURL(link.href);
+  }, URL_REVOKE_DELAY_MS);
+}
+
+/* ------------------------------------------------------------------ */
+/* WiFi page                                                           */
+/* ------------------------------------------------------------------ */
+
+function set_scan_button(scanning) {
+  state.scanning = scanning;
+  const btn = byId("wifi_scan_btn");
+  if (!btn) return;
+  btn.textContent = scanning ? "Scanning..." : "Scan SSID";
+  btn.disabled = scanning;
+}
+
+function scan_ssid() {
+  byId("wifi_ssid_list").replaceChildren();
+  if (!ws_send({ "request-type": "wifi_ssid_scan" })) return;
+  set_scan_button(true);
+  clearTimeout(state.scanTimer);
+  state.scanTimer = setTimeout(function () {
+    set_scan_button(false);
+  }, SCAN_TIMEOUT_MS);
+}
+
+function render_wifi_scan(list) {
+  clearTimeout(state.scanTimer);
+  set_scan_button(false);
+  const ul = byId("wifi_ssid_list");
+  if (!ul) return;
+  ul.replaceChildren();
+  const visible = list.filter(function (n) {
+    return n.ssid !== "";
+  });
+  if (visible.length === 0) {
+    ul.append(el("li", "", "No networks found."));
+    return;
+  }
+  visible.forEach(function (n) {
+    const a = el("a", "", n.ssid);
+    a.href = "#wifi_password";
+    a.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      setValue("wifi_ssid", n.ssid);
+      byId("wifi_password").focus();
+    });
+    const li = el("li", "spread " + (WIFI_CLASS[n.cls] || ""));
+    li.append(a, el("span", "pill", n.quality + " %"));
+    ul.append(li);
+  });
+}
+
+function wifi_connect() {
+  const ssid = getValue("wifi_ssid").trim();
+  const psk = getValue("wifi_password");
+  // 802.11 limits an SSID to 32 bytes; the device stores it as UTF-8.
+  const ssidBytes = new TextEncoder().encode(ssid).length;
+  if (ssidBytes < 1 || ssidBytes > 32) {
+    alertText("Enter a WiFi SSID of 1-32 characters, or choose one from the scan list.");
+    return;
+  }
+  setValue("wifi_ssid", ssid);
+  if (!L.validateWifiPassword(psk)) {
+    alertText("The WiFi password must be empty (open network) or 8-63 printable characters.");
+    return;
+  }
+  const go = function () {
+    if (!ws_send({ "request-type": "connect_wifi", wifi_ssid: ssid, wifi_pass: psk })) return;
+    set_loading("Connecting to WiFi...");
+    schedule_redirect();
+  };
+  if (psk === "")
+    confirm_prompt("Open network", 'Connect to "' + ssid + '" without a password?', go);
+  else go();
+}
+
+function wifi_ap_mode() {
+  confirm_prompt("Access Point", "Are you sure you want to switch to access point mode?", function () {
+    const go = function (name) {
+      if (!ws_send({ "request-type": "wifi_ap_mode" })) return;
+      const ap = typeof name === "string" && name.trim() !== "" ? name.trim() : "Voyager";
+      alertText(
+        'Switched to AP mode.\nConnect to the "' + ap +
+          '" access point. Its password is shown on the device OLED Network page.'
+      );
+      schedule_redirect();
+    };
+    request("/username").then(
+      function (r) {
+        go(r.body);
+      },
+      function () {
+        go("");
+      }
+    );
+  });
+}
+
+function set_ap_password() {
+  const p = getValue("ap_password");
+  if (p !== "" && !L.validateApPassword(p)) {
+    alertText("The access point password must be 8-63 printable ASCII characters, or empty for the device default.");
+    return;
+  }
+  const body =
+    p === ""
+      ? "Reset the access point password to the device default (shown on the OLED Network page)?"
+      : "Change the access point password? Devices on the access point will need the new password to reconnect.";
+  confirm_prompt("Access point password", body, function () {
+    if (ws_send({ "request-type": "set_ap_pass", val: p })) {
+      setValue("ap_password", "");
+      setText("ap_pass_status", "Request sent to the device.");
+    }
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* LoRa page                                                           */
+/* ------------------------------------------------------------------ */
+
+function generate_sync_word() {
+  const sel = byId("sync_word");
+  sel.replaceChildren();
+  for (let i = 0; i <= 255; i++) {
+    const hex = ("0" + i.toString(16).toUpperCase()).slice(-2);
+    sel.add(new Option(i + " (0x" + hex + ")", String(i)));
+  }
+}
+
+function set_lora_config(cfg) {
+  if (!cfg || !byId("freq_range")) return;
+  const mhz = Number(cfg.freq) / 1000000;
+  setValue("freq_range", mhz);
+  setText("selected_lora_freq", String(mhz));
+  setValue("tx_power_range", cfg.TxPower);
+  setText("selected_lora_tx_power", L.toText(cfg.TxPower));
+  setValue("spreading_factor", cfg.SpreadingFactor);
+  setText("selected_lora_spreading_factor", L.toText(cfg.SpreadingFactor));
+  setValue("bandwidth", String(cfg.SignalBandwidth));
+  setValue("coding_rate", cfg.CodingRate4);
+  setText("selected_lora_coding_rate", L.toText(cfg.CodingRate4));
+  setValue("sync_word", String(cfg.SyncWord));
+}
+
+function read_lora_form() {
+  return L.validateLoraConfig(
+    L.loraConfigFromForm({
+      freqMHz: getValue("freq_range"),
+      txPower: getValue("tx_power_range"),
+      spreadingFactor: getValue("spreading_factor"),
+      bandwidth: getValue("bandwidth"),
+      codingRate: getValue("coding_rate"),
+      syncWord: getValue("sync_word"),
+    })
+  );
+}
+
+function save_lora_config() {
+  const v = read_lora_form();
+  if (!v.ok) {
+    alertText("Invalid LoRa settings:\n" + v.errors.join("\n"));
+    return;
+  }
+  ws_send({ "request-type": "set_lora_config", val: JSON.stringify(v.config) });
+}
+
+function download_lora_config() {
+  const v = read_lora_form();
+  if (!v.ok) {
+    alertText("Invalid LoRa settings:\n" + v.errors.join("\n"));
+    return;
+  }
+  JSONToFile(v.config, "project_voyager_lora_config.json");
+}
+
+function update_lora_config_from_file() {
+  const input = byId("LoraConfigFile");
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = function () {
+    input.value = "";
+    const v = L.validateLoraConfig(L.safeJsonParse(String(reader.result || "")));
+    if (!v.ok) {
+      alertText("Invalid settings file:\n" + v.errors.join("\n"));
+      return;
+    }
+    set_lora_config(v.config);
+    alertHtml("Settings loaded.<br>Press <b>Save</b> to apply them.");
+  };
+  reader.onerror = function () {
+    alertText("Could not read the file.");
+  };
+  reader.readAsText(file);
+}
+
+function load_lora_config(name) {
+  if (L.isLoraPreset(name)) get_config(name).then(set_lora_config, function () {});
+}
+
+function JSONToFile(obj, filename) {
+  save_blob(new Blob([JSON.stringify(obj, null, 2)], { type: "application/json" }), filename);
+}
+
+function set_freq_range(val) {
+  setText("selected_lora_freq", val);
+}
+function set_tx_power(val) {
+  setText("selected_lora_tx_power", val);
+}
+function set_spreading_factor(val) {
+  setText("selected_lora_spreading_factor", val);
+}
+function set_coding_rate(val) {
+  setText("selected_lora_coding_rate", val);
+}
+
+/* ------------------------------------------------------------------ */
+/* File Transfer (Kermit over USB serial, relayed over LoRa)           */
+/* ------------------------------------------------------------------ */
+//
+// Each browser runs Kermit against its own device's USB serial port; the devices
+// relay the bytes as LORA_SERIAL packets while the bridge is on (file_tx_start).
+// The serial port is reached through one of two transports with the same shape:
+//   - Web Serial, when the page is a secure context (https / localhost);
+//   - Voyager Link (tools/voyager-link), a tray helper on ws://127.0.0.1, for the
+//     normal case of this page being served over plain http by the device.
+// Transport: {kind, label, needsPortList, listPorts(), open(name), write(u8),
+//             onData(cb) -> unsubscribe, onClose(cb), close()}
+//
+// Handshake (LORA_MSG actions via /lora_transmit, see lib.js buildFileTx*):
+//   sender: file_tx_invite -> receivers: file_tx_join{nonce} -> sender picks ONE:
+//   file_tx_go{nonce}. The transfer is point-to-point, so only that receiver turns its
+//   bridge on; the others go back to waiting.
+
+var HELPER_PORTS = [47321, 47322, 47323, 47324, 47325]; // = helperPorts in tools/voyager-link/server.go
+var HELPER_DOWNLOAD_URL =
+  "https://aviralverma-8877.github.io/Project-Voyager/webflash/voyager-link.exe";
+var SERIAL_BAUD = 115200;
+// Time for file_tx_start (WS) to reach the device before Kermit bytes do: while the
+// bridge is off the device discards serial input, and debug lines stop only once it is on.
+var BRIDGE_SETTLE_MS = 400;
+
+function webSerialAvailable() {
+  return !!(window.isSecureContext && navigator.serial);
+}
+
+function makeListeners() {
+  var list = [];
+  return {
+    add: function (cb) {
+      list.push(cb);
+      return function () {
+        var i = list.indexOf(cb);
+        if (i >= 0) list.splice(i, 1);
+      };
+    },
+    emit: function (data) {
+      list.slice().forEach(function (cb) {
+        try {
+          cb(data);
+        } catch (e) {
+          console.error("Serial data callback error:", e);
+        }
+      });
+    },
+    clear: function () {
+      list = [];
+    },
+  };
+}
+
+function createWebSerialTransport() {
+  var port = null, reader = null, writer = null, closing = false, closeCb = null;
+  var listeners = makeListeners();
+
+  async function readLoop() {
+    try {
+      while (reader) {
+        var r = await reader.read();
+        if (r.done) break;
+        if (r.value) listeners.emit(r.value);
+      }
+    } catch (e) {
+      if (!closing) console.error("Serial read error:", e);
+    }
+    if (!closing && closeCb) closeCb("serial port lost");
+  }
+
+  return {
+    kind: "webserial",
+    label: "Web Serial",
+    needsPortList: false,
+    listPorts: function () {
+      return Promise.resolve([]);
+    },
+    open: async function () {
+      port = await navigator.serial.requestPort();
+      await port.open({ baudRate: SERIAL_BAUD });
+      // Chrome raises DTR/RTS on open; on ESP32 boards they drive the auto-reset circuit.
+      try {
+        await port.setSignals({ dataTerminalReady: false, requestToSend: false });
+      } catch (e) {}
+      closing = false;
+      reader = port.readable.getReader();
+      writer = port.writable.getWriter();
+      readLoop();
+      return "serial port";
+    },
+    write: function (bytes) {
+      if (!writer) return;
+      writer.write(bytes).catch(function (e) {
+        console.error("Serial write error:", e);
+      });
+    },
+    onData: listeners.add,
+    onClose: function (cb) {
+      closeCb = cb;
+    },
+    close: async function () {
+      closing = true;
+      listeners.clear();
+      try {
+        if (reader) {
+          await reader.cancel().catch(function () {});
+          reader.releaseLock();
+        }
+        if (writer) writer.releaseLock();
+        if (port) await port.close();
+      } catch (e) {
+        console.error("Serial close error:", e);
+      }
+      reader = writer = port = null;
+    },
+  };
+}
+
+function fetchWithTimeout(url, ms) {
+  var ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+  return new Promise(function (resolve, reject) {
+    var t = setTimeout(function () {
+      if (ctl) ctl.abort();
+      reject(new Error("timeout"));
+    }, ms);
+    fetch(url, { cache: "no-store", signal: ctl ? ctl.signal : undefined }).then(
+      function (r) {
+        clearTimeout(t);
+        resolve(r);
+      },
+      function (e) {
+        clearTimeout(t);
+        reject(e);
+      }
+    );
+  });
+}
+
+// Resolves {port, version} for a running Voyager Link, or null. A closed port fails
+// at once; the long timeout only covers Chrome's "access apps on this device" prompt.
+function findHelper() {
+  var i = 0;
+  return new Promise(function (resolve) {
+    (function next() {
+      if (i >= HELPER_PORTS.length) {
+        resolve(null);
+        return;
+      }
+      var p = HELPER_PORTS[i++];
+      fetchWithTimeout("http://127.0.0.1:" + p + "/info", 20000)
+        .then(function (r) {
+          return r.json();
+        })
+        .then(function (info) {
+          if (info && info.app === "voyager-link") resolve({ port: p, version: L.toText(info.version) });
+          else next();
+        }, next);
+    })();
+  });
+}
+
+function createHelperTransport(helper) {
+  var ws = null, pending = null, closing = false, closeCb = null;
+  var listeners = makeListeners();
+
+  function lost(reason) {
+    if (!closing && closeCb) closeCb(reason);
+  }
+
+  function connectWs() {
+    if (ws && ws.readyState === 1) return Promise.resolve();
+    return new Promise(function (resolve, reject) {
+      var sock = new WebSocket("ws://127.0.0.1:" + helper.port + "/serial");
+      var opened = false;
+      sock.binaryType = "arraybuffer";
+      sock.onopen = function () {
+        opened = true;
+        ws = sock;
+        resolve();
+      };
+      sock.onerror = function () {
+        if (!opened) reject(new Error("could not connect to Voyager Link"));
+      };
+      sock.onclose = function (ev) {
+        if (ws === sock) ws = null;
+        if (pending) {
+          pending.reject(new Error("Voyager Link closed the connection"));
+          pending = null;
+        }
+        if (opened) lost(ev.code === 1013 ? "too many pages are using Voyager Link" : "Voyager Link stopped");
+      };
+      sock.onmessage = function (ev) {
+        if (typeof ev.data !== "string") {
+          listeners.emit(new Uint8Array(ev.data));
+          return;
+        }
+        var m = L.safeJsonParse(ev.data);
+        if (!m) return;
+        if (m.op === "closed") {
+          lost(L.toText(m.reason) || "serial port closed");
+          return;
+        }
+        if (pending && (m.op === pending.expect || m.op === "error")) {
+          var p = pending;
+          pending = null;
+          if (m.op === "error") p.reject(new Error(L.toText(m.msg)));
+          else p.resolve(m);
+        } else if (m.op === "error") {
+          console.warn("Voyager Link:", m.msg);
+        }
+      };
+    });
+  }
+
+  function call(obj, expect) {
+    return connectWs().then(function () {
+      return new Promise(function (resolve, reject) {
+        pending = { resolve: resolve, reject: reject, expect: expect };
+        ws.send(JSON.stringify(obj));
+      });
+    });
+  }
+
+  return {
+    kind: "helper",
+    label: "Voyager Link " + helper.version,
+    needsPortList: true,
+    listPorts: function () {
+      return call({ op: "list" }, "ports").then(function (m) {
+        return Array.isArray(m.ports) ? m.ports : [];
+      });
+    },
+    open: function (name) {
+      closing = false;
+      return call({ op: "open", port: name, baud: SERIAL_BAUD }, "opened").then(function () {
+        return name;
+      });
+    },
+    write: function (bytes) {
+      if (ws && ws.readyState === 1) ws.send(bytes);
+    },
+    onData: listeners.add,
+    onClose: function (cb) {
+      closeCb = cb;
+    },
+    close: function () {
+      closing = true;
+      listeners.clear();
+      if (ws) {
+        try {
+          ws.send(JSON.stringify({ op: "close" }));
+          ws.close();
+        } catch (e) {}
+        ws = null;
+      }
+      return Promise.resolve();
+    },
+  };
+}
+
+function randomId() {
+  var b = new Uint8Array(4);
+  if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(b);
+  else for (var i = 0; i < 4; i++) b[i] = Math.floor(Math.random() * 256);
+  return Array.prototype.map
+    .call(b, function (x) {
+      return ("0" + x.toString(16)).slice(-2);
+    })
+    .join("");
+}
+
+var serialTransfer = (function () {
+  var transport = null;
+  var connected = false;
+  var transferActive = false;
+  var role = "sender";
+  var kermitTimeout = 30000;
+  var kermitInstance = null;
+
+  // sender
+  var selectedFile = null;
+  var txId = "";
+  var participants = []; // {name, mac, nonce}
+  var chosenNonce = "";
+
+  // receiver
+  var invitations = []; // {txId, sender, mac, fileName, size}
+  var joined = null; // {txId, nonce, inv}
+  var receivedData = null;
+  var receivedFileName = "";
+
+  function init() {
+    // Page re-entered: drop whatever the previous visit left open.
+    if (kermitInstance) kermitInstance.cancel();
+    kermitInstance = null;
+    if (transport) transport.close();
+    transport = null;
+    var keepInvitations = invitations; // heard while another page was shown
+    resetState();
+    invitations = keepInvitations;
+
+    byId("helperDownloadLink").href = HELPER_DOWNLOAD_URL;
+    byId("helperRetryBtn").addEventListener("click", detectTransport);
+    byId("connectSerialBtn").addEventListener("click", connect);
+    byId("refreshPortsBtn").addEventListener("click", refreshPorts);
+    byId("disconnectSerialBtn").addEventListener("click", disconnect);
+    byId("inviteBtn").addEventListener("click", sendInvitation);
+    byId("startSerialTransferBtn").addEventListener("click", startTransfer);
+    byId("cancelSerialTransferBtn").addEventListener("click", function () {
+      endTransfer(false, "Transfer cancelled.", true);
+    });
+    byId("serialDownloadBtn").addEventListener("click", downloadReceivedFile);
+    byId("serialResetBtn").addEventListener("click", resetTransfer);
+    document.querySelectorAll('input[name="serial_role"]').forEach(function (radio) {
+      radio.addEventListener("change", function () {
+        role = radio.value === "receiver" ? "receiver" : "sender";
+        updateUI();
+      });
+    });
+    var fileInput = byId("serialSendFile");
+    fileInput.addEventListener("change", function () {
+      selectedFile = (fileInput.files && fileInput.files[0]) || null;
+      txId = "";
+      participants = [];
+      chosenNonce = "";
+      byId("participantsSection").hidden = true;
+      setText("serialSenderStatus", "");
+      updateUI();
+    });
+
+    // Block timeout follows the radio settings (SF12 needs minutes, not 30 s).
+    get_config("lora_config.json").then(
+      function (cfg) {
+        kermitTimeout = L.kermitTimeoutMs(cfg);
+      },
+      function () {}
+    );
+
+    renderInvitations();
+    updateUI();
+    detectTransport();
+  }
+
+  function resetState() {
+    connected = false;
+    transferActive = false;
+    role = "sender";
+    selectedFile = null;
+    txId = "";
+    participants = [];
+    chosenNonce = "";
+    invitations = [];
+    joined = null;
+    receivedData = null;
+    receivedFileName = "";
+  }
+
+  /* ---------- connection ---------- */
+
+  function detectTransport() {
+    byId("helperMissing").hidden = true;
+    setDisabled("connectSerialBtn", true);
+    if (webSerialAvailable()) {
+      useTransport(createWebSerialTransport(), "Using the browser's Web Serial.");
+      return;
+    }
+    setText("serialLinkStatus", "Looking for Voyager Link on this computer...");
+    findHelper().then(function (helper) {
+      if (!byId("serialLinkStatus")) return; // page changed meanwhile
+      if (!helper) {
+        setText("serialLinkStatus", "Voyager Link is not running.");
+        byId("helperMissing").hidden = false;
+        return;
+      }
+      useTransport(createHelperTransport(helper), "Connected to Voyager Link " + helper.version + ".");
+      refreshPorts();
+    });
+  }
+
+  function useTransport(t, statusText) {
+    transport = t;
+    transport.onClose(function (reason) {
+      if (!connected) return;
+      connected = false;
+      setText("serialStatus", "Disconnected: " + reason);
+      if (transferActive) endTransfer(false, "Serial link lost: " + reason, true);
+      updateUI();
+    });
+    setText("serialLinkStatus", statusText);
+    byId("serialPortField").hidden = !t.needsPortList;
+    byId("refreshPortsBtn").hidden = !t.needsPortList;
+    setDisabled("connectSerialBtn", t.needsPortList); // enabled once ports are listed
+  }
+
+  function refreshPorts() {
+    if (!transport || !transport.needsPortList) return;
+    transport.listPorts().then(
+      function (ports) {
+        var sel = byId("serialPortSelect");
+        if (!sel) return;
+        sel.replaceChildren();
+        // Likely ESP32 bridges (CP210x, CH340, ...) first.
+        ports.sort(function (a, b) {
+          return (b.likely ? 1 : 0) - (a.likely ? 1 : 0);
+        });
+        ports.forEach(function (p) {
+          var label = L.toText(p.name) + (p.desc ? " - " + L.toText(p.desc) : "");
+          if (p.likely) label += " (Voyager?)";
+          var opt = el("option", "", label);
+          opt.value = L.toText(p.name);
+          sel.append(opt);
+        });
+        if (ports.length === 0) {
+          var none = el("option", "", "No serial ports found - plug in the device");
+          none.value = "";
+          sel.append(none);
+        }
+        setDisabled("connectSerialBtn", ports.length === 0 || connected);
+      },
+      function (e) {
+        setText("serialStatus", "Could not list ports: " + e.message);
+      }
+    );
+  }
+
+  async function connect() {
+    if (!transport) return;
+    var name = transport.needsPortList ? byId("serialPortSelect").value : "";
+    if (transport.needsPortList && !name) return;
+    setDisabled("connectSerialBtn", true);
+    setText("serialStatus", "Connecting...");
+    try {
+      var what = await transport.open(name);
+      connected = true;
+      setText("serialStatus", "Connected to " + what + " (" + transport.label + ")");
+    } catch (e) {
+      connected = false;
+      setText(
+        "serialStatus",
+        e && e.name === "NotFoundError" ? "No port selected" : "Connection failed: " + ((e && e.message) || "unknown error")
+      );
+    }
+    updateUI();
+  }
+
+  async function disconnect() {
+    if (transferActive) endTransfer(false, "Transfer cancelled.", true);
+    connected = false;
+    if (transport) await transport.close();
+    setText("serialStatus", "Disconnected");
+    updateUI();
+    refreshPorts();
+  }
+
+  /* ---------- handshake ---------- */
+
+  function sendInvitation() {
+    if (!selectedFile || !connected) return;
+    txId = randomId();
+    participants = [];
+    chosenNonce = "";
+    renderParticipants();
+    var inner = L.buildFileTxInvite(txId, selectedFile.name, selectedFile.size);
+    var chk = L.checkPayload(state.username, inner);
+    if (!chk.ok) {
+      alertText("File name too long to announce over LoRa. Rename the file and try again.");
+      return;
+    }
+    byId("participantsSection").hidden = false;
+    setDisabled("inviteBtn", true);
+    setText("serialSenderStatus", "Broadcasting invitation...");
+    lora_tx("/lora_transmit", inner, function (r) {
+      setDisabled("inviteBtn", false);
+      setText(
+        "serialSenderStatus",
+        r.ok
+          ? "Invitation delivered. Waiting for a receiver to accept..."
+          : "No device acknowledged the invitation (" + r.reason + "). Receivers may still see it; you can broadcast again."
+      );
+      updateUI();
+    });
+  }
+
+  // lora_rx actions file_tx_* (called from handle_lora_rx).
+  function handleLoraAction(msg) {
+    if (msg.action === "file_tx_invite") onInvite(msg);
+    else if (msg.action === "file_tx_join") onJoin(msg);
+    else if (msg.action === "file_tx_go") onGo(msg);
+  }
+
+  function onInvite(msg) {
+    if (!msg.txId) return;
+    for (var i = 0; i < invitations.length; i++) if (invitations[i].txId === msg.txId) return;
+    invitations.push({
+      txId: msg.txId,
+      sender: msg.sender,
+      mac: msg.mac,
+      fileName: msg.fileName || "file",
+      size: Number(msg.size) || 0,
+    });
+    if (byId("invitationList")) {
+      renderInvitations();
+      updateUI();
+    }
+  }
+
+  function onJoin(msg) {
+    if (!txId || msg.txId !== txId || !msg.nonce || transferActive) return;
+    for (var i = 0; i < participants.length; i++) if (participants[i].nonce === msg.nonce) return;
+    participants.push({ name: msg.sender, mac: msg.mac, nonce: msg.nonce });
+    if (!chosenNonce) chosenNonce = msg.nonce;
+    renderParticipants();
+    updateUI();
+  }
+
+  function onGo(msg) {
+    if (!joined || msg.txId !== joined.txId || transferActive) return;
+    if (msg.nonce !== joined.nonce) {
+      setText("serialReceiverStatus", joined.inv.sender + " chose another receiver for " + joined.inv.fileName + ".");
+      joined = null;
+      renderInvitations();
+      return;
+    }
+    startReceiving(joined.inv);
+  }
+
+  function acceptInvitation(inv) {
+    if (!connected) {
+      alertText("Connect the serial port first.");
+      return;
+    }
+    var nonce = randomId();
+    joined = { txId: inv.txId, nonce: nonce, inv: inv };
+    renderInvitations();
+    setText("serialReceiverStatus", "Joining " + inv.sender + "'s transfer...");
+    lora_tx_retry("/lora_transmit", L.buildFileTxJoin(inv.txId, nonce), 2, function (r) {
+      if (!joined || joined.nonce !== nonce || transferActive) return;
+      if (r.ok) {
+        setText("serialReceiverStatus", "Joined. Waiting for " + inv.sender + " to start the transfer...");
+      } else {
+        joined = null;
+        renderInvitations();
+        setText("serialReceiverStatus", "Could not reach " + inv.sender + ": " + r.reason + ".");
+      }
+    });
+  }
+
+  /* ---------- transfer ---------- */
+
+  function startTransfer() {
+    var p = chosenParticipant();
+    if (!selectedFile || !p || !connected || transferActive) return;
+    transferActive = true;
+    receivedData = null;
+    showProgressStep();
+    setSerialProgress(0);
+    setText("serialTransferStatus", "Preparing " + selectedFile.name + "...");
+
+    var fr = new FileReader();
+    fr.onerror = function () {
+      endTransfer(false, "Could not read the file.", false);
+    };
+    fr.onload = function () {
+      if (!transferActive) return;
+      var data = new Uint8Array(fr.result);
+      ws_send({ "request-type": "file_tx_start" });
+      setTimeout(function () {
+        if (!transferActive) return;
+        setText("serialTransferStatus", "Asking " + p.name + " to start...");
+        lora_tx_retry(
+          "/lora_transmit",
+          L.buildFileTxGo(txId, p.nonce),
+          2,
+          function (r) {
+            if (!transferActive) return;
+            if (!r.ok) {
+              endTransfer(false, "Could not reach " + p.name + ": " + r.reason + ".", false);
+              return;
+            }
+            // Kermit's sender speaks first (S packet), so start once the receiver has
+            // the "go" and is turning its bridge on; a lost first S is simply resent.
+            setText("serialTransferStatus", "Connecting to " + p.name + "...");
+            kermitInstance = KERMIT.createSender({
+              file: { name: selectedFile.name, size: data.length, data: data },
+              write: transport.write,
+              onData: transport.onData,
+              timeout: kermitTimeout,
+              onProgress: function (sent, total) {
+                setSerialProgress(total > 0 ? (sent / total) * 100 : 0);
+                setText("serialTransferStatus", "Sending: " + L.formatSize(sent) + " / " + L.formatSize(total));
+              },
+              onComplete: function (ok, err) {
+                kermitInstance = null;
+                endTransfer(ok, ok ? "File sent to " + p.name + "." : "Transfer failed: " + (err || "unknown error"), false);
+              },
+            });
+            kermitInstance.start();
+          },
+          function () {
+            return !transferActive;
+          }
+        );
+      }, BRIDGE_SETTLE_MS);
+    };
+    fr.readAsArrayBuffer(selectedFile);
+  }
+
+  function startReceiving(inv) {
+    transferActive = true;
+    receivedData = null;
+    receivedFileName = inv.fileName;
+    showProgressStep();
+    setSerialProgress(0);
+    setText("serialTransferStatus", "Starting to receive " + inv.fileName + " from " + inv.sender + "...");
+    ws_send({ "request-type": "file_tx_start" });
+    setTimeout(function () {
+      if (!transferActive) return;
+      kermitInstance = KERMIT.createReceiver({
+        write: transport.write,
+        onData: transport.onData,
+        timeout: kermitTimeout,
+        onFileStart: function (name) {
+          receivedFileName = name || inv.fileName;
+          setText("serialTransferStatus", "Receiving " + receivedFileName + "...");
+        },
+        onProgress: function (got, total) {
+          var t = total > 0 ? total : inv.size;
+          setSerialProgress(t > 0 ? (got / t) * 100 : 0);
+          setText("serialTransferStatus", "Receiving: " + L.formatSize(got) + " / " + L.formatSize(t));
+        },
+        onComplete: function (ok, data, err) {
+          kermitInstance = null;
+          if (ok && data) receivedData = data;
+          endTransfer(
+            ok && !!data,
+            ok ? "Received " + receivedFileName + " (" + L.formatSize(data ? data.length : 0) + ")." : "Receive failed: " + (err || "unknown error"),
+            false
+          );
+        },
+      });
+      kermitInstance.start();
+    }, BRIDGE_SETTLE_MS);
+  }
+
+  // cancel=true aborts a running Kermit session (sends an E packet to the peer).
+  function endTransfer(success, message, cancel) {
+    if (cancel && kermitInstance) kermitInstance.cancel();
+    kermitInstance = null;
+    var wasActive = transferActive;
+    transferActive = false;
+    joined = null;
+    if (wasActive) ws_send({ "request-type": "file_tx_end" });
+    if (!byId("serial_step_result")) return; // page changed meanwhile
+    byId("serial_step_progress").hidden = true;
+    byId("serial_step_result").hidden = false;
+    var resultEl = byId("serialResultMessage");
+    resultEl.textContent = message;
+    resultEl.classList.toggle("text-ok", success);
+    resultEl.classList.toggle("text-bad", !success);
+    byId("serialDownloadBtn").hidden = !(success && receivedData);
+  }
+
+  function downloadReceivedFile() {
+    if (!receivedData) return;
+    save_blob(new Blob([receivedData]), receivedFileName || "Voyager_Serial_Download");
+  }
+
+  function resetTransfer() {
+    txId = "";
+    participants = [];
+    chosenNonce = "";
+    invitations = [];
+    joined = null;
+    receivedData = null;
+    byId("serial_step_result").hidden = true;
+    byId("serial_step_progress").hidden = true;
+    byId("serialDownloadBtn").hidden = true;
+    byId("participantsSection").hidden = true;
+    setText("serialSenderStatus", "");
+    setText("serialReceiverStatus", "");
+    renderInvitations();
+    updateUI();
+  }
+
+  /* ---------- rendering ---------- */
+
+  function chosenParticipant() {
+    for (var i = 0; i < participants.length; i++) if (participants[i].nonce === chosenNonce) return participants[i];
+    return null;
+  }
+
+  function updateUI() {
+    if (!byId("serial_step_role")) return;
+    var busy = transferActive || !byId("serial_step_result").hidden;
+    byId("serial_step_role").disabled = !connected || transferActive;
+    byId("serial_step_sender").hidden = busy || !connected || role !== "sender";
+    byId("serial_step_receiver").hidden = busy || !connected || role !== "receiver";
+    byId("disconnectSerialBtn").hidden = !connected;
+    setDisabled("connectSerialBtn", connected || !transport || (transport.needsPortList && !byId("serialPortSelect").value));
+    setDisabled("serialPortSelect", connected);
+    setDisabled("inviteBtn", !selectedFile || !connected);
+    setDisabled("startSerialTransferBtn", !selectedFile || !connected || !chosenParticipant());
+    byId("participantsEmpty").hidden = participants.length > 0;
+    byId("receiverWaiting").hidden = invitations.length > 0;
+    byId("invitationsSection").hidden = invitations.length === 0;
+  }
+
+  function showProgressStep() {
+    byId("serial_step_sender").hidden = true;
+    byId("serial_step_receiver").hidden = true;
+    byId("serial_step_result").hidden = true;
+    byId("serial_step_progress").hidden = false;
+    byId("serial_step_role").disabled = true;
+  }
+
+  function setSerialProgress(percent) {
+    var bar = byId("serialTransferProgress");
+    var p = Math.max(0, Math.min(100, Number(percent) || 0));
+    bar.style.width = p + "%";
+    bar.setAttribute("aria-valuenow", String(Math.round(p)));
+  }
+
+  function renderParticipants() {
+    var ul = byId("participantList");
+    if (!ul) return;
+    ul.replaceChildren();
+    participants.forEach(function (p) {
+      var li = el("li", "spread");
+      var label = el("label", "switch");
+      var radio = el("input");
+      radio.type = "radio";
+      radio.name = "serial_participant";
+      radio.checked = p.nonce === chosenNonce;
+      radio.addEventListener("change", function () {
+        chosenNonce = p.nonce;
+        updateUI();
+      });
+      label.append(radio, el("span", "", p.name || p.mac));
+      li.append(label);
+      ul.append(li);
+    });
+  }
+
+  function renderInvitations() {
+    var ul = byId("invitationList");
+    if (!ul) return;
+    ul.replaceChildren();
+    invitations.forEach(function (inv) {
+      var li = el("li", "spread");
+      var info = el("span", "");
+      info.append(el("b", "", inv.fileName));
+      info.append(document.createTextNode(" from " + inv.sender + " (" + L.formatSize(inv.size) + ")"));
+      li.append(info);
+      var mine = joined && joined.txId === inv.txId;
+      var btn = el("button", "btn primary", mine ? "Joined" : "Accept");
+      btn.type = "button";
+      btn.disabled = !!joined;
+      btn.addEventListener("click", function () {
+        acceptInvitation(inv);
+      });
+      li.append(btn);
+      ul.append(li);
+    });
+    updateUI();
+  }
+
+  return {
+    init: init,
+    handleLoraAction: handleLoraAction,
+  };
+})();

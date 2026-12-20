@@ -48,11 +48,10 @@ code you extract.
 
 ## L3 Web UI checks (web-ui-engineer)
 
-Use `jsc` (macOS JavaScriptCore, see `voyager-build`) to check syntax, and run the
-`data/` sync check. Logic tests live in `test/web/test_*.js`. Each one starts with
-`load("test/web/harness.js")` and `load("data_main/<file>.js")`, then makes assertions.
+Use `node --check` to check JavaScript syntax. Logic tests live in `test/web/test_*.js`. Each one starts with
+`load("test/web/harness.js")` and `load("data/<file>.js")`, then makes assertions.
 Run them all with `bash test/web/run.sh`. There's no DOM, so keep testable logic in
-pure functions (for example in `data_main/lib.js`). `script.js` should only handle the
+pure functions (for example in `data/lib.js`). `script.js` should only handle the
 DOM and network wiring.
 
 ## L4 Hardware-in-the-loop (written by agents, run by the user)

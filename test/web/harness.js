@@ -7,7 +7,7 @@
 //   assertTrue(cond, msg)
 //   done()                         print "N passed, M failed"; quit(1) on failure
 //
-// Test files call load("data_main/lib.js") themselves (paths are relative to the
+// Test files call load("data/lib.js") themselves (paths are relative to the
 // repo root, which run.sh cds into) and must end with done().
 //
 // NOTE: some jsc builds ignore quit()'s exit code, so run.sh also parses the

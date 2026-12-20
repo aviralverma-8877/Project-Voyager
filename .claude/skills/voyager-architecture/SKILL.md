@@ -18,7 +18,7 @@ v2 changes the wire format, so v1 and v2 devices **do not interoperate**.
 | `wifi-network-engineer` | `src/wifi_support.cpp/.h`; in `src/support_method.cpp`: `setup_mdns`, `setup_dns`, `dns_request_process` |
 | `system-core-engineer` | `src/main.cpp`, `src/tasks.cpp/.h`, `src/support_method.cpp/.h` (everything not listed for wifi) |
 | `oled-display-engineer` | `src/oled_display.cpp/.h` |
-| `web-ui-engineer` | `data_main/**` (source of truth), `data/**` (copy that gets flashed) |
+| `web-ui-engineer` | `data/**` (web UI and configuration) |
 | `build-release-engineer` | `platformio.ini`, `Makefile`, `scripts/**`, `webflash/**` (except README), root `index.html` (web flasher), `test/` harness and `test/web/run.sh`, `include/`, `lib/`, `.trunk/`, `.vscode/`, `.gitignore`, `LICENSE` |
 | `docs-maintainer` | `README.md`, `docs/**`, `webflash/README.md`, `test/README`, `include/README`, `lib/README` |
 

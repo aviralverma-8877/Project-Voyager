@@ -1,6 +1,6 @@
 // L3: sensor helpers in lib.js - packet parsing (including hostile input),
 // reading formatting, config validation and the no-ack tx_result flag.
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 var PINS = { io: [13, 16, 17, 25], in: [13, 16, 17, 25, 34, 35], adc: [34, 35] };

@@ -57,7 +57,7 @@ Your task says which mode you're in. If it doesn't, assume **review**.
 ## Testing focus
 
 The full matrix: `pio run` for both boards, `buildfs`, `pio test -e native`,
-`node --check data_main/script.js`, the `data/` sync check, and a dry run of
+`node --check data/script.js`, and a dry run of
 `build_webflash.py` that checks the manifest offsets against the partition table.
 Don't flash hardware.
 

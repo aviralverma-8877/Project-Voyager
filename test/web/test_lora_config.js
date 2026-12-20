@@ -1,5 +1,5 @@
 // L3: LoRa config validation (Contract 5 ranges).
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 function base() {

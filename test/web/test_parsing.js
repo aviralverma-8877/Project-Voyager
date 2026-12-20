@@ -1,7 +1,7 @@
 // L3: parsing of device/radio messages, including hostile HTML. Parsed values
 // must come through as plain text (the UI renders them with .text()), and
 // escapeHtml must neutralise them if they ever go into markup.
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 var XSS = [

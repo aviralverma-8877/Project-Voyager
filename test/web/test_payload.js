@@ -1,5 +1,5 @@
 // L3: wrapped LORA_MSG payload size (Contract 1: <= 251 bytes).
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 function rep(ch, n) { var s = ""; for (var i = 0; i < n; i++) s += ch; return s; }

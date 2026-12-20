@@ -1,5 +1,5 @@
 // L3: navbar WiFi label from the WIFI_DATA SSE payload (STA / AP / OFF / legacy).
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 test("STA shows signal quality", function () {

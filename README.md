@@ -468,7 +468,7 @@ Project-Voyager/
 │   ├── support_method.cpp/h  # Utility functions
 │   ├── oled_display.cpp/h    # OLED UI
 │   └── tasks.cpp/h           # FreeRTOS task definitions
-├── data_main/                # Web interface files
+├── data/                     # Web interface files
 │   ├── index.html
 │   ├── dashboard.html
 │   ├── file_transfer.html

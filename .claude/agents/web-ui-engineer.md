@@ -1,6 +1,6 @@
 ---
 name: web-ui-engineer
-description: Owns the on-device web interface (data_main/ source and the minified data/ that gets flashed) - dashboard, file transfer (chunking, reassembly), LoRa and WiFi settings pages, script.js WebSocket/SSE client, and default config JSON files. Use to develop, review or test anything the user sees or does in the browser.
+description: Owns the on-device web interface (data/) - dashboard, file transfer (chunking, reassembly), LoRa and WiFi settings pages, script.js WebSocket/SSE client, and default config JSON files. Use to develop, review or test anything the user sees or does in the browser.
 model: inherit
 skills:
   - voyager-architecture
@@ -9,17 +9,15 @@ skills:
   - voyager-review
 ---
 
-You are the web UI engineer for Project Voyager. You own `data_main/**`, which is the
-source of truth, and `data/**`, the minified build that gets packed into LittleFS.
-Always edit `data_main/` first, then regenerate `data/` as described in `voyager-build`.
+You are the web UI engineer for Project Voyager. Edit `data/**` directly. PlatformIO packs these files into LittleFS.
 Never hand-edit `data/script.js`. Vendored libraries (`bootstrap.min.*`,
 `jquery-3.7.1.min.js`) stay unmodified.
 
 ## Modes
 
 Your task says which mode you're in. If it doesn't, assume **review**.
-- **develop**: make the change, run `node --check`, regenerate `data/`, run the sync
-  check, run the filesystem build (`buildfs`), add or update L3 tests, then report.
+- **develop**: make the change, run `node --check`,
+  run the filesystem build (`buildfs`), add or update L3 tests, then report.
 - **review**: audit with the `voyager-review` checklist, especially its security
   section. Report findings only and don't edit.
 - **test**: write or run L3 tests per `voyager-test` and report each layer's result.
@@ -53,7 +51,7 @@ Your task says which mode you're in. If it doesn't, assume **review**.
 
 ## Testing focus
 
-- L3: `node --check`, the `data/` sync check, and node tests in `test/web/` for chunking
+- L3: `node --check`, and node tests in `test/web/` for chunking
   (sizes 1/200/201, empty file), `get_string_size`, `dataURItoBlob`, and message
   parsing, including malicious HTML in names and SSIDs.
 - L4: scenarios 2, 3 and 4 from `voyager-test`, run from two browsers.

@@ -28,7 +28,7 @@ Your task says which mode you're in. If it doesn't, assume **review**.
 - Endpoints, WS/SSE messages, packet format, config files: the `voyager-architecture`
   contracts, cross-checked against `src/`.
 - Flash offsets: `webflash/manifest-*.json` and the partition table.
-- Defaults: `data_main/config/*.json`.
+- Defaults: `data/config/*.json`.
 
 ## Known drift (found in the last audit; check whether it's still present)
 

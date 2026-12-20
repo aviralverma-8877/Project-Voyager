@@ -1,5 +1,5 @@
 // L3: tx_result tracking, per-chunk retry and receiver verification.
-load("data_main/lib.js");
+load("data/lib.js");
 var L = VoyagerLib;
 
 // Fake clock: timers run only when tick() is called.

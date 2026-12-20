@@ -4,7 +4,7 @@
 # Repository: https://github.com/aviralverma-8877/Project-Voyager
 
 .PHONY: help build build-v1 build-v2 buildfs upload upload-v1 upload-v2 uploadfs monitor clean webflash \
-	test test-web release all flash-v1 flash-v2 full-v1 full-v2 size-check check lint sync-data
+	test test-web release all flash-v1 flash-v2 full-v1 full-v2 size-check check lint
 
 # PlatformIO CLI: honour $(PIO) from the environment, else `pio` on PATH,
 # else the default PlatformIO Core install location.
@@ -35,7 +35,6 @@ help:
 	@echo "  make size-check   - Show RAM/Flash usage for both boards"
 	@echo "  make check        - Run full validation (build + tests + JS syntax)"
 	@echo "  make lint         - Run PlatformIO static analysis"
-	@echo "  make sync-data    - Sync data_main/ -> data/ (minify JS, compact JSON)"
 	@echo ""
 	@echo "Examples:"
 	@echo "  make build-v1     # Build version 1 firmware"
@@ -146,10 +145,7 @@ check: build
 	@echo ""
 	@echo "=== Running validation suite ==="
 	@echo "Checking JavaScript syntax..."
-	@node --check data_main/script.js && node --check data_main/lib.js && echo "JavaScript: OK"
-	@echo ""
-	@echo "Checking data/ sync (expect script.js, lib.js, config/ to differ)..."
-	@diff -rq data data_main 2>/dev/null || true
+	@for file in data/*.js; do node --check "$$file" || exit 1; done
 	@echo ""
 	@echo "=== Validation complete ==="
 
@@ -157,7 +153,3 @@ check: build
 lint:
 	@echo "Running PlatformIO static analysis..."
 	$(PIO) check -e esp_lora_v1 --skip-packages --severity=medium
-
-# Sync data_main/ to data/ (minify JS, compact JSON); falls back to cp without rsync.
-sync-data:
-	PYTHON="$(PYTHON)" bash scripts/sync_data.sh
