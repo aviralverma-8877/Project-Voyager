@@ -9,7 +9,7 @@ import android.widget.TextView;
 import java.io.*;
 import java.nio.file.Files;
 
-// Short, foreground-only recordings. Audio uses the same public file offer as photos.
+// Short, foreground-only recordings. Keep recordings bound to the original audience.
 final class VoiceNotes {
     static final int PERMISSION = 3;
     private static final String MIC = "android.permission.RECORD_AUDIO";
@@ -20,6 +20,7 @@ final class VoiceNotes {
     private MediaRecorder recorder;
     private AlertDialog recording;
     private File clip;
+    private ChatBook.Room audience;
     private long started;
     private MediaPlayer player;
     private TextView playing;
@@ -30,7 +31,7 @@ final class VoiceNotes {
         this.sharing = sharing;
     }
 
-    boolean available() { return clip != null && recorder == null && clip.exists(); }
+    boolean available() { return clip != null && recorder == null && clip.exists() && audience == app.privateRoom(); }
 
     void record() {
         if (!sharing.canSend() || !app.inChat() || recorder != null) return;
@@ -41,6 +42,7 @@ final class VoiceNotes {
         stopPlayback();
         discard();
         try {
+            audience = app.privateRoom();
             clip = File.createTempFile("voice-", ".amr", app.getCacheDir());
             recorder = new MediaRecorder();
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC);
@@ -101,12 +103,12 @@ final class VoiceNotes {
     void review() {
         if (!available()) { app.note("Recording no longer available."); return; }
         AlertDialog dialog = new AlertDialog.Builder(app).setTitle("Voice note")
-            .setMessage(clip.length() + " bytes. All nearby radios can hear this recording, regardless of group. Transfer may take several minutes.")
+            .setMessage(clip.length() + " bytes. " + sharing.audienceNotice(audience) + " Transfer may take several minutes.")
             .setNeutralButton("Play",null)
             .setNegativeButton("Discard",(d,i) -> discard())
             .setPositiveButton("Offer",(d,i) -> {
-                if (!sharing.canSend()) return;
-                try { sharing.sendRecording(clip.getName(),Files.readAllBytes(clip.toPath())); }
+                if (!available() || !sharing.canSend()) return;
+                try { sharing.sendAttachment(audience,clip.getName(),Files.readAllBytes(clip.toPath())); }
                 catch (IOException e) { app.note("Recording unavailable."); }
             }).setOnDismissListener(d -> stopPlayback()).show();
         TextView preview = dialog.getButton(AlertDialog.BUTTON_NEUTRAL);
@@ -149,7 +151,10 @@ final class VoiceNotes {
         playing = null;
     }
 
+    void forget(ChatBook.Room room) { if (room == audience) discard(); }
+
     private void discard() {
+        audience = null;
         if (clip != null) clip.delete();
         clip = null;
     }

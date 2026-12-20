@@ -14,7 +14,10 @@ import java.io.*;
 final class Sharing implements Transfer.Host {
     private final MainActivity app;
     private final TextView progress;
-    private final Transfer transfer;
+    private final java.util.Map<ChatBook.Room,Transfer> channels = new java.util.HashMap<>();
+    private Transfer transfer;
+    private ChatBook.Room audience, pickerRoom;
+    private boolean pickerPending, savingCopy;
     private final Handler timer = new Handler(Looper.getMainLooper());
     private final LocationManager locations;
     private LocationListener listener;
@@ -28,7 +31,7 @@ final class Sharing implements Transfer.Host {
         this.app = app;
         this.progress = progress;
         voice = new VoiceNotes(app,this);
-        transfer = new Transfer(this, app.getCacheDir());
+        select(null);
         locations = app.getSystemService(LocationManager.class);
         timer.post(new Runnable() {
             public void run() {
@@ -40,6 +43,11 @@ final class Sharing implements Transfer.Host {
     private long now() { return SystemClock.elapsedRealtime(); }
     void stop() {
         voice.close();
+        for (ChatBook.Room room : channels.keySet()) {
+            if (room == null) continue;
+            for (ChatBook.Message m : room.messages)
+                if (m.attachment != null) m.attachment.delete();
+        }
         stopLocation();
         timer.removeCallbacksAndMessages(null);
     }
@@ -48,21 +56,60 @@ final class Sharing implements Transfer.Host {
         stopLocation();
         transfer.pause("Disconnected. Reoffer the file to resume.");
     }
-    void receive(String frame) { transfer.receive(frame,now()); }
+    // All public chats still share one broadcast channel. Each private chat
+    // has its own transfer state, including cached completion receipts.
+    private void select(ChatBook.Room room) {
+        audience = room;
+        transfer = channels.computeIfAbsent(room, r ->
+            new Transfer(this,app.getCacheDir(),r == null ? null : r.secret));
+    }
+
+    boolean busyIn(ChatBook.Room room) { return room == audience && transfer.busy(); }
+
+    void forget(ChatBook.Room room) {
+        if (room.secret == null) return;
+        if (room == audience) {
+            select(null);
+            progress.setVisibility(android.view.View.GONE);
+        }
+        channels.remove(room);
+        voice.forget(room);
+        for (ChatBook.Message message : room.messages)
+            if (message.attachment != null) message.attachment.delete();
+        File[] parts = app.getCacheDir().listFiles((dir,name) -> name.startsWith(room.name + "-"));
+        if (parts != null) for (File part : parts) part.delete();
+    }
+
+    void receive(String frame) {
+        ChatBook.Room target = null;
+        if (frame.startsWith("P:")) {
+            if (frame.length() <= 16 || frame.charAt(15) != ':') return;
+            target = app.room(frame.substring(2,15));
+            if (target == null || target.secret == null) return;
+        }
+        if (target != audience) {
+            if (transfer.busy()) return;
+            select(target);
+        }
+        transfer.receive(frame,now());
+    }
     @Override public void write(String frame) { app.fileFrame(frame); }
     @Override public void status(String text) {
         progress.setVisibility(android.view.View.VISIBLE);
-        progress.setText(text);
+        progress.setText(audience == null ? text : audience.title() + " / " + text);
         if (!transfer.busy() && prompt != null) { prompt.dismiss(); prompt = null; }
     }
     @Override public void offer(String id, String name, int size) {
         voice.background();
         status("File offer");
+        Transfer offered = transfer;
         prompt = new AlertDialog.Builder(app).setTitle(audioMime(name) != null ? "Receive audio?" : "Receive file?")
-            .setMessage(name + " (" + size + " bytes)\nSender identity is unverified.")
-            .setPositiveButton("Accept",(d,i) -> transfer.answer(id,true,now()))
-            .setNegativeButton("Decline",(d,i) -> transfer.answer(id,false,now()))
-            .setOnCancelListener(d -> transfer.answer(id,false,now())).show();
+            .setMessage(name + " (" + size + " bytes)\n" + (audience == null
+                ? "Public broadcast. Sender identity is unverified."
+                : "Encrypted in " + audience.title() + ". Kept in Voyager until you save a copy."))
+            .setPositiveButton("Accept",(d,i) -> offered.answer(id,true,now()))
+            .setNegativeButton("Decline",(d,i) -> offered.answer(id,false,now()))
+            .setOnCancelListener(d -> offered.answer(id,false,now())).show();
     }
 
     void menu() {
@@ -75,17 +122,19 @@ final class Sharing implements Transfer.Host {
             }
             labels.add("Send audio file"); actions.add(() -> pick(AUDIO,"audio/*"));
             labels.add("Send file"); actions.add(() -> pick(FILE,"*/*"));
-            labels.add("Compress and send photo"); actions.add(this::photo);
+            if (!app.isPrivate()) { labels.add("Compress and send photo"); actions.add(this::photo); }
         } else {
             labels.add("Cancel transfer"); actions.add(transfer::cancel);
         }
-        labels.add("Share location"); actions.add(() -> { if (online()) location(); });
-        labels.add("Choose group"); actions.add(this::group);
-        labels.add("Broadcast SOS"); actions.add(() -> {
-            if (online()) confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
-                () -> app.transmit("SOS",true));
-        });
-        AlertDialog sheet = new AlertDialog.Builder(app).setTitle("Share & SOS")
+        if (!app.isPrivate()) {
+            labels.add("Share location"); actions.add(() -> { if (online()) location(); });
+            labels.add("Choose group"); actions.add(this::group);
+            labels.add("Broadcast SOS"); actions.add(() -> {
+                if (online()) confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
+                    () -> app.transmit("SOS",true));
+            });
+        }
+        AlertDialog sheet = new AlertDialog.Builder(app).setTitle(app.isPrivate() ? "Encrypted attachments" : "Share & SOS")
             .setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).create();
         sheet.getWindow().setGravity(android.view.Gravity.BOTTOM);
         sheet.show();
@@ -104,14 +153,28 @@ final class Sharing implements Transfer.Host {
         return false;
     }
 
-    void sendRecording(String name, byte[] bytes) {
+    String audienceNotice(ChatBook.Room room) {
+        return room == null ? "Public broadcast. All nearby radios can read this attachment."
+                            : "Encrypted for " + room.title() + ".";
+    }
+
+    void sendAttachment(ChatBook.Room room, String name, byte[] bytes) {
+        if (!app.inChat() || app.privateRoom() != room) {
+            app.note("Chat changed. Select the attachment again.");
+            return;
+        }
+        if (!canSend()) return;
+        select(room);
         transfer.send(name,bytes,now());
     }
 
     void photo() { pick(PHOTO,"image/*"); }
 
     private void pick(int code, String type) {
-        if (canSend()) app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+        if (!canSend() || !app.inChat()) return;
+        pickerRoom = app.privateRoom();
+        pickerPending = true;
+        app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType(type),code);
     }
 
@@ -229,18 +292,19 @@ final class Sharing implements Transfer.Host {
     }
 
     void result(int code, Uri uri) {
-        if (code == SAVE && saving != null) { save(saving,uri,savingName); saving = null; return; }
-        if (code != FILE && code != PHOTO && code != AUDIO) return;
+        if (code == SAVE && saving != null) { save(saving,uri,savingName,savingCopy); saving = null; return; }
+        if (!pickerPending || (code != FILE && code != PHOTO && code != AUDIO)) return;
+        ChatBook.Room target = pickerRoom;
+        pickerPending = false;
+        pickerRoom = null;
         new Thread(() -> {
             try {
                 String name = code == PHOTO ? "photo.jpg" : code == AUDIO ? audioName(uri) : filename(uri);
                 byte[] bytes = read(uri,code == PHOTO);
                 app.runOnUiThread(() -> {
                     if (app.isDestroyed()) return;
-                    confirm("Offer " + name + "?",bytes.length + " bytes. All nearby radios can read the file. The first phone to accept receives it.",() -> {
-                        if (app.connected() && !transfer.busy()) transfer.send(name,bytes,now());
-                        else app.note("Connect and finish any active transfer first.");
-                    });
+                    confirm("Offer " + name + "?",bytes.length + " bytes. " + audienceNotice(target),
+                        () -> sendAttachment(target,name,bytes));
                 });
             } catch (IOException | RuntimeException e) {
                 app.runOnUiThread(() -> app.note("Cannot read selection. Choose a file up to 4 MiB."));
@@ -248,18 +312,33 @@ final class Sharing implements Transfer.Host {
         }).start();
     }
 
-    @Override public void ready(File file, String name) {
-        if (Build.VERSION.SDK_INT >= 29) save(file,null,name);
-        else export(file,name);
+    @Override public void verified(String name) {
+        if (audience != null) app.privateAttachment(audience,null,name,false);
     }
-    private void export(File file, String name) {
+
+    @Override public void ready(File file, String name) {
+        if (audience != null) {
+            try {
+                File cached = File.createTempFile(audience.name + "-", ".received",app.getCacheDir());
+                java.nio.file.Files.move(file.toPath(),cached.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                app.privateAttachment(audience,cached,name,audioMime(name) != null);
+            } catch (IOException e) { app.note("Cannot cache private attachment. Please reoffer."); }
+        } else if (Build.VERSION.SDK_INT >= 29) save(file,null,name,false);
+        else export(file,name,false);
+    }
+    void exportPrivate(File file, String name) {
+        if (!file.exists()) { app.note("Attachment no longer in cache. Ask the sender to reoffer."); return; }
+        export(file,name,true);
+    }
+    private void export(File file, String name, boolean copy) {
+        savingCopy = copy;
         saving = file;
         savingName = name;
         String mime = audioMime(name);
         app.startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType(mime == null ? "application/octet-stream" : mime)
             .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,name),SAVE);
     }
-    private void save(File file, Uri destination, String name) {
+    private void save(File file, Uri destination, String name, boolean copy) {
         boolean downloads = destination == null;
         String mime = audioMime(name);
         ContentResolver resolver = app.getContentResolver();
@@ -284,11 +363,12 @@ final class Sharing implements Transfer.Host {
                     values.put(MediaStore.MediaColumns.IS_PENDING,0);
                     if (resolver.update(uri,values,null,null)==0) throw new IOException();
                 }
-                file.delete();
+                if (!copy) file.delete();
                 Uri saved = uri;
                 app.runOnUiThread(() -> {
                     if (app.isDestroyed()) return;
-                    if (mime != null) app.audioReceived(name,saved);
+                    if (copy) app.note("Copy saved");
+                    else if (mime != null) app.audioReceived(name,saved);
                     else app.note(downloads ? "Saved to Downloads" : "File saved");
                 });
             } catch (IOException | RuntimeException e) {
@@ -297,7 +377,7 @@ final class Sharing implements Transfer.Host {
                 }
                 app.runOnUiThread(() -> {
                     app.note("Could not save. Choose another destination.");
-                    if (!app.isDestroyed()) export(file,name);
+                    if (!app.isDestroyed()) export(file,name,copy);
                 });
             }
         }).start();

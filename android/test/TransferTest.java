@@ -9,6 +9,11 @@ public class TransferTest implements Transfer.Host {
     Transfer engine = new Transfer(this,dir);
     final Queue<String> sent = new ArrayDeque<>();
     boolean accept = true;
+    PrivateChat secret;
+    void usePrivate(PrivateChat chat) {
+        secret = chat;
+        engine = new Transfer(this,dir,chat);
+    }
     String status;
     byte[] saved;
     String savedName;
@@ -17,6 +22,10 @@ public class TransferTest implements Transfer.Host {
     TransferTest() throws IOException { dir.deleteOnExit(); }
     public void write(String frame) {
         assert frame.length()+11 <= 251;
+        if (secret != null) {
+            assert frame.startsWith("P:" + secret.group + ":");
+            assert !frame.contains(secret.invite()) && !frame.contains("test-tone.wav");
+        }
         sent.add(frame);
     }
     public void offer(String id,String name,int size) {
@@ -34,7 +43,7 @@ public class TransferTest implements Transfer.Host {
     void deliver(TransferTest other) { other.engine.receive(sent.remove(),++other.now); }
     void retry() { engine.tick(now+=25000); }
 
-    private static void audioRoundTrip() throws Exception {
+    private static void audioRoundTrip(boolean encrypted) throws Exception {
         // Generate one second of mono PCM without relying on a microphone or audio hardware.
         byte[] pcm = new byte[16000];
         java.nio.ByteBuffer samples = java.nio.ByteBuffer.wrap(pcm).order(java.nio.ByteOrder.LITTLE_ENDIAN);
@@ -46,6 +55,10 @@ public class TransferTest implements Transfer.Host {
             javax.sound.sampled.AudioSystem.write(stream,javax.sound.sampled.AudioFileFormat.Type.WAVE,wav);
         }
         TransferTest sender = new TransferTest(), receiver = new TransferTest();
+        if (encrypted) {
+            sender.usePrivate(PrivateChat.create());
+            receiver.usePrivate(PrivateChat.fromInvite(sender.secret.invite()));
+        }
         sender.engine.send("test-tone.wav",wav.toByteArray(),0);
         sender.deliver(receiver);
         receiver.deliver(sender);
@@ -58,11 +71,66 @@ public class TransferTest implements Transfer.Host {
         }
         assert "test-tone.wav".equals(receiver.savedName);
         assert Arrays.equals(wav.toByteArray(),receiver.saved);
-        System.out.println("Audio round trip passed");
+        System.out.println((encrypted ? "Private" : "Public") + " audio round trip passed");
+    }
+
+    private static void privateFiles() throws Exception {
+        TransferTest a = new TransferTest(), b = new TransferTest(), outsider = new TransferTest();
+        a.usePrivate(PrivateChat.create());
+        b.usePrivate(PrivateChat.fromInvite(a.secret.invite()));
+        byte[] data = new byte[600];
+        new Random(34).nextBytes(data);
+        String filename = "a".repeat(68) + ".bin";
+        a.engine.send(filename,data,0);
+        String offer = a.sent.element();
+        outsider.engine.receive(offer,0);
+        assert !outsider.engine.busy() && outsider.sent.isEmpty();
+        outsider.usePrivate(PrivateChat.create());
+        outsider.engine.receive(offer.replace(a.secret.group,outsider.secret.group),0);
+        assert !outsider.engine.busy() && outsider.sent.isEmpty();
+        assert b.secret.open(offer.substring(16)) == null;
+        b.engine.receive("P:" + a.secret.group + ":" + a.secret.seal("O:abcdef12"),0);
+        b.engine.receive(offer.substring(0,22) + (offer.charAt(22)=='A' ? "B":"A") + offer.substring(23),0);
+        assert !b.engine.busy() && b.sent.isEmpty();
+        a.deliver(b);
+        b.engine.receive(offer,1);
+        assert b.sent.size()==1;
+        b.deliver(a);
+        a.deliver(b);
+        b.sent.clear();
+        a.engine.pause("disconnect");
+        b.engine.pause("disconnect");
+        a.engine.send(filename,data,5);
+        a.deliver(b);
+        PrivateChat observer = PrivateChat.fromInvite(a.secret.invite());
+        assert observer.openFile(b.sent.element()).endsWith(":84");
+        b.deliver(a);
+        while (a.engine.busy()) {
+            a.deliver(b);
+            if (!b.engine.busy()) {
+                b.sent.clear();
+                a.retry();
+                a.deliver(b);
+            }
+            b.deliver(a);
+        }
+        assert Arrays.equals(data,b.saved) && b.savedName.endsWith(".bin");
+        assert a.status.startsWith("Peer verified");
+        a.engine.send("voice.amr",data,a.now);
+        b.accept=false;
+        a.deliver(b);
+        b.deliver(a);
+        assert !a.engine.busy() && !b.engine.busy();
+        // Largest data frame at a seven-digit offset still fits the radio.
+        String max = "D:01234567:89abcdef:4000000:" + "A".repeat(112);
+        assert a.secret.sealFile(max).length()+11 <= 251;
+        System.out.println("Private transfer isolation, resume, retry and decline passed");
     }
 
     public static void main(String[] args) throws Exception {
-        audioRoundTrip();
+        audioRoundTrip(false);
+        audioRoundTrip(true);
+        privateFiles();
         for (int size : new int[]{0,1,143,144,145,512,4096}) {
             TransferTest a=new TransferTest(), b=new TransferTest();
             byte[] data=new byte[size];

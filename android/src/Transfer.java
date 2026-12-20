@@ -13,7 +13,12 @@ final class Transfer {
         void offer(String id, String name, int size);
         void status(String text);
         void ready(File file, String name);
+        default void verified(String name) {}
     }
+    // 251 bytes less JSON (11), route (16), Base64 and GCM (28 raw)
+    // leaves 140 ASCII bytes for a transfer frame including its offset.
+    private final PrivateChat secret;
+    private final int chunk;
     private final Host host;
     private final File dir;
     private String id, peer, name, hash, last, completed, rejected;
@@ -23,7 +28,13 @@ final class Transfer {
     private File partial;
     private boolean waiting;
 
-    Transfer(Host host, File dir) { this.host = host; this.dir = dir; }
+    Transfer(Host host, File dir) { this(host,dir,null); }
+    Transfer(Host host, File dir, PrivateChat secret) {
+        this.host = host;
+        this.dir = dir;
+        this.secret = secret;
+        chunk = secret == null ? CHUNK : 84;
+    }
     boolean busy() { return id != null; }
     private static String token() { return UUID.randomUUID().toString().substring(0, 8); }
     private static String encode(byte[] b) { return Base64.getUrlEncoder().withoutPadding().encodeToString(b); }
@@ -43,6 +54,7 @@ final class Transfer {
         if (busy() || bytes.length > LIMIT) throw new IllegalStateException();
         id = token();
         name = clean(filename);
+        if (secret != null && name.length() > 54) name = clean(name.substring(name.length()-54));
         source = bytes;
         size = bytes.length;
         offset = start = 0;
@@ -51,11 +63,20 @@ final class Transfer {
         transmit("O:"+id+":"+size+":"+encode(digest().digest(bytes))+":"+encode(name.getBytes(UTF_8)), now);
     }
 
+    private void write(String frame) {
+        try {
+            // Reseal retries with fresh nonces so authenticated duplicates can be dropped.
+            String wire = secret == null ? frame : secret.sealFile(frame);
+            if (wire.length() > 240) { pause("Transfer frame too large"); return; }
+            host.write(wire);
+        } catch (GeneralSecurityException e) { pause("Cannot encrypt transfer"); }
+    }
+
     private void transmit(String frame, long now) {
         last = frame;
         retries = 0;
         deadline = now + (peer == null ? 20000 : 7000);
-        host.write(frame);
+        write(frame);
     }
 
     void tick(long now) {
@@ -65,7 +86,7 @@ final class Transfer {
             return;
         }
         deadline = now + (peer == null ? 20000 : 7000);
-        host.write(last);
+        write(last);
     }
 
     void pause(String reason) {
@@ -80,7 +101,7 @@ final class Transfer {
     void cancel() {
         if (!busy()) return;
         rejected = id;
-        host.write("X:"+id+(peer == null ? "" : ":"+peer));
+        write("X:"+id+(peer == null ? "" : ":"+peer));
         pause("Transfer cancelled");
     }
 
@@ -89,9 +110,9 @@ final class Transfer {
         if (!accept) { cancel(); return; }
         waiting = false;
         peer = token();
-        partial = new File(dir, hash + ".part");
+        partial = new File(dir, (secret == null ? "" : secret.group + "-") + hash + ".part");
         offset = (int)partial.length();
-        if (offset > size || (offset != size && offset % CHUNK != 0)) {
+        if (offset > size || (offset != size && offset % chunk != 0)) {
             if (!partial.delete()) { pause("Cannot reset partial file"); return; }
             offset = 0;
         }
@@ -111,7 +132,7 @@ final class Transfer {
         deadline = now + 120000;
         if (offset < size) {
             progress(now);
-            host.write("A:"+id+":"+peer+":"+offset);
+            write("A:"+id+":"+peer+":"+offset);
             return;
         }
         try {
@@ -123,12 +144,12 @@ final class Transfer {
             }
             if (!encode(md.digest()).equals(hash)) {
                 partial.delete();
-                host.write("X:"+id+":"+peer);
+                write("X:"+id+":"+peer);
                 pause("Integrity check failed. Send again.");
                 return;
             }
             completed = id+":"+peer;
-            host.write("F:"+completed);
+            write("F:"+completed);
             File verified = partial;
             pause("Verified " + name);
             host.ready(verified,name);
@@ -136,14 +157,18 @@ final class Transfer {
     }
 
     void receive(String frame, long now) {
+        if (secret != null) {
+            frame = secret.openFile(frame);
+            if (frame == null) return;
+        } else if (frame.startsWith("P:")) return;
         String[] f = frame.split(":",-1);
         if (f.length < 2 || !f[1].matches("[a-f0-9]{8}")) return;
         String op = f[0], session = f[1];
         try {
             if ("O".equals(op) && f.length == 5) {
-                if (session.equals(rejected)) { host.write("X:"+session); return; }
+                if (session.equals(rejected)) { write("X:"+session); return; }
                 if (session.equals(id) && partial != null) { acknowledge(now); return; }
-                if (completed != null && completed.startsWith(session+":")) { host.write("F:"+completed); return; }
+                if (completed != null && completed.startsWith(session+":")) { write("F:"+completed); return; }
                 if (!f[3].matches("[A-Za-z0-9_-]{43}") || f[4].length()>96) return;
                 int length = Integer.parseInt(f[2]);
                 if (length < 0 || length > LIMIT) return;
@@ -163,7 +188,7 @@ final class Transfer {
                 return;
             }
             if ("D".equals(op) && f.length == 5 && (session+":"+f[2]).equals(completed)) {
-                host.write("F:"+completed);
+                write("F:"+completed);
                 return;
             }
             if (!session.equals(id)) return;
@@ -180,23 +205,26 @@ final class Transfer {
             if (f.length < 3 || !f[2].matches("[a-f0-9]{8}") || (peer != null && !peer.equals(f[2]))) return;
             if (source != null) {
                 if ("F".equals(op)) {
-                    if (peer == null || offset+CHUNK >= size) pause("Peer verified " + name);
+                    if (peer == null || offset+chunk >= size) {
+                        pause("Peer verified " + name);
+                        host.verified(name);
+                    }
                     return;
                 }
                 if (!"A".equals(op) || f.length != 4) return;
                 int next = Integer.parseInt(f[3]);
-                if (next < 0 || next >= size || next % CHUNK != 0 ||
-                    (peer != null && next != offset + CHUNK)) return;
+                if (next < 0 || next >= size || next % chunk != 0 ||
+                    (peer != null && next != offset + chunk)) return;
                 if (peer == null) { start = next; since = now; }
                 peer = f[2];
                 offset = next;
                 progress(now);
-                byte[] data = Arrays.copyOfRange(source,offset,Math.min(size,offset+CHUNK));
+                byte[] data = Arrays.copyOfRange(source,offset,Math.min(size,offset+chunk));
                 transmit("D:"+id+":"+peer+":"+offset+":"+encode(data),now);
             } else if (partial != null && "D".equals(op) && f.length == 5) {
                 if (Integer.parseInt(f[3]) == offset) {
                     byte[] data = decode(f[4]);
-                    if (data.length != Math.min(CHUNK,size-offset)) return;
+                    if (data.length != Math.min(chunk,size-offset)) return;
                     try (FileOutputStream out = new FileOutputStream(partial,true)) { out.write(data); }
                     offset += data.length;
                 }

@@ -20,7 +20,7 @@ public class MainActivity extends Activity {
     private VoyagerTheme theme;
     private BluetoothSocket socket;
     private Button link;
-    private ImageButton send;
+    private ImageButton send, clip, photo;
     private TextView state;
     private EditText draft;
     private ScrollView scroll;
@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
     private int pending;
     private TextView receipt;
     private Sharing sharing;
+    private PairDialog pairing;
+    private static final int CAMERA_PERMISSION = 4;
     private boolean typedMessage;
     private final java.util.concurrent.ExecutorService writer =
         java.util.concurrent.Executors.newSingleThreadExecutor();
@@ -110,6 +112,7 @@ public class MainActivity extends Activity {
         title = line("",19,GREEN);
         title.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
         title.setShadowLayer(dp(6),0,0,0x6600ff88);
+        title.setOnClickListener(v -> { if (isPrivate()) renameDialog(book.open); });
         identity.addView(title);
         state = line("LoRa offline",13,CYAN);
         state.setMaxLines(2);
@@ -126,7 +129,7 @@ public class MainActivity extends Activity {
         TextView heading = line("Chats",23,WHITE);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         chatsBar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
-        ImageButton add = icon(R.drawable.ic_add,"Join group");
+        ImageButton add = icon(R.drawable.ic_add,"New chat");
         chatsBar.addView(add);
         root.addView(chatsBar);
         TextView progress = label("",13,CYAN);
@@ -135,7 +138,12 @@ public class MainActivity extends Activity {
         progress.setVisibility(View.GONE);
         root.addView(progress);
         sharing = new Sharing(this,progress);
-        add.setOnClickListener(v -> sharing.group());
+        pairing = new PairDialog(this);
+        add.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("New chat")
+            .setItems(new String[]{"Start private chat","Scan private QR","Join group"},(d,i) -> {
+                if (i == 2) sharing.group();
+                else startPairing(i == 0);
+            }).show());
         progress.setOnClickListener(v -> { if (inChat()) sharing.menu(); });
 
         scroll = new ScrollView(this);
@@ -163,10 +171,10 @@ public class MainActivity extends Activity {
         draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         draft.setOnEditorActionListener((v, action, event) -> { transmit(); return true; });
         field.addView(draft,new LinearLayout.LayoutParams(0,-2,1));
-        ImageButton clip = icon(R.drawable.ic_clip,"Attachments and SOS");
+        clip = icon(R.drawable.ic_clip,"Attachments and SOS");
         clip.setOnClickListener(v -> sharing.menu());
         field.addView(clip);
-        ImageButton photo = icon(R.drawable.ic_photo,"Send compressed photo");
+        photo = icon(R.drawable.ic_photo,"Send compressed photo");
         photo.setOnClickListener(v -> sharing.photo());
         field.addView(photo);
         LinearLayout.LayoutParams fieldSize = new LinearLayout.LayoutParams(0,-2,1);
@@ -200,6 +208,14 @@ public class MainActivity extends Activity {
         });
         for (String name : getPreferences(0).getStringSet("rooms",Collections.emptySet())) book.join(name);
         book.join(getPreferences(0).getString("group",""));
+        for (String code : getPreferences(0).getStringSet("invites",Collections.emptySet())) {
+            try {
+                ChatBook.Room room = book.joinPrivate(PrivateChat.fromInvite(code));
+                if (room.mergeTitle(getPreferences(0).getString("title." + room.name,"")))
+                    room.pendingTitle = getPreferences(0).getBoolean("pending." + room.name,false);
+            }
+            catch (IllegalArgumentException invalid) { note("Invalid saved private chat key."); }
+        }
         show(null);
     }
 
@@ -213,7 +229,119 @@ public class MainActivity extends Activity {
     }
 
     private void saveRooms() {
-        getPreferences(0).edit().remove("group").putStringSet("rooms",new HashSet<>(book.rooms.keySet())).apply();
+        Set<String> groups = new HashSet<>(), invites = new HashSet<>();
+        for (ChatBook.Room room : book.rooms.values()) {
+            if (room.secret == null) groups.add(room.name);
+            else invites.add(room.secret.invite());
+        }
+        getPreferences(0).edit().remove("group").putStringSet("rooms",groups)
+                .putStringSet("invites",invites).apply();
+    }
+
+    ChatBook.Room privateRoom() { return isPrivate() ? book.open : null; }
+    ChatBook.Room room(String group) { return book.rooms.get(group); }
+    boolean isPrivate() { return inChat() && book.open.secret != null; }
+
+    void openPrivate(PrivateChat chat) {
+        ChatBook.Room room = book.joinPrivate(chat);
+        saveRooms();
+        show(room);
+    }
+
+    private void confirmLeave(ChatBook.Room room) {
+        if (pendingRoom == room || sharing.busyIn(room)) {
+            note("Finish the message or transfer before leaving.");
+            return;
+        }
+        new AlertDialog.Builder(this).setTitle("Leave " + room.title() + "?")
+            .setMessage("This clears the conversation, its draft and any private chat key on this phone.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Leave",(dialog,i) -> {
+                sharing.forget(room);
+                getPreferences(0).edit().remove("title." + room.name)
+                        .remove("pending." + room.name).apply();
+                book.rooms.remove(room.name);
+                saveRooms();
+                listChats();
+            }).show();
+    }
+
+    private void renameDialog(ChatBook.Room room) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Private " + room.name.substring(1,7));
+        input.setText(room.label());
+        input.selectAll();
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle("Rename private chat")
+            .setMessage("Both participants will see this name. Leave it blank to restore the default.")
+            .setView(input).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            if (!room.rename(input.getText().toString().trim())) {
+                input.setError("Use up to 32 characters and 96 UTF-8 bytes.");
+                return;
+            }
+            dialog.dismiss();
+            updateTitle(room);
+            if (room.pendingTitle) {
+                note(connected() ? "Name saved. Waiting for peer confirmation." : "Name saved. Will sync when connected.");
+                syncTitle(room,3);
+            }
+        });
+    }
+
+    private void updateTitle(ChatBook.Room room) {
+        getPreferences(0).edit().putString("title." + room.name,room.titleState())
+                .putBoolean("pending." + room.name,room.pendingTitle).apply();
+        if (book.open == room) title.setText(room.title());
+        else if (!inChat()) listChats();
+    }
+
+    private void sendTitle(ChatBook.Room room, String data) {
+        try { fileFrame(room.secret.sealTitle(data)); }
+        catch (java.security.GeneralSecurityException error) { note("Could not encrypt chat name."); }
+    }
+
+    private void syncTitle(ChatBook.Room room, int attempts) {
+        if (!connected() || !room.pendingTitle || book.rooms.get(room.name) != room) return;
+        String current = room.titleState();
+        BluetoothSocket link = socket;
+        sendTitle(room,"R" + current);
+        title.postDelayed(() -> {
+            if (socket != link || !room.pendingTitle || !current.equals(room.titleState())) return;
+            if (attempts > 1) syncTitle(room,attempts-1);
+            else if (book.open == room) note("Name unconfirmed. Reopen this chat to retry.");
+        },6000);
+    }
+
+    private void receiveTitle(String frame) {
+        if (frame.length() <= 16 || frame.charAt(15) != ':') return;
+        ChatBook.Room room = book.rooms.get(frame.substring(2,15));
+        if (room == null || room.secret == null) return;
+        String before = room.titleState();
+        boolean pending = room.pendingTitle;
+        String reply = room.receiveTitle(frame);
+        if (reply != null) sendTitle(room,reply);
+        if (!before.equals(room.titleState()) || pending != room.pendingTitle) {
+            updateTitle(room);
+            note(before.equals(room.titleState()) ? "Chat name confirmed" : "Peer renamed the chat to " + room.title());
+        }
+    }
+
+    private void startPairing(boolean host) {
+        if (!sharing.canSend()) return;
+        if (pending != 0) { note("Wait for your message to finish sending."); return; }
+        if (!host && checkSelfPermission(android.Manifest.permission.CAMERA) != 0) {
+            requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA_PERMISSION);
+            return;
+        }
+        pairing.start(host);
+    }
+
+    void pairFrame(String group, String payload) {
+        int id = new Random().nextInt(Integer.MAX_VALUE) + 1;
+        write(("{\"id\":" + id + ",\"group\":" + JSONObject.quote(group)
+                + ",\"text\":" + JSONObject.quote(payload) + "}\n").getBytes(UTF_8));
     }
 
     @Override public void onBackPressed() {
@@ -229,19 +357,26 @@ public class MainActivity extends Activity {
         sharing.voice.stopPlayback();
         if (inChat()) book.open.draft = draft.getText().toString();
         book.select(room);
+        clip.setContentDescription(isPrivate() ? "Encrypted attachments" : "Attachments and SOS");
+        photo.setVisibility(isPrivate() ? View.GONE : View.VISIBLE);
+        draft.setHint(isPrivate() ? "Encrypted message" : "Message");
         history.removeAllViews();
         receipt = null;
         int visibility = inChat() ? View.VISIBLE : View.GONE;
         back.setVisibility(visibility);
         composer.setVisibility(visibility);
         chatsBar.setVisibility(inChat() ? View.GONE : View.VISIBLE);
+        title.setClickable(isPrivate());
+        title.setTooltipText(isPrivate() ? "Rename private chat" : null);
         title.setText(inChat() ? channel() : "VOYAGER");
+        if (isPrivate() && room.pendingTitle) syncTitle(room,3);
         avatar.setText(inChat() ? initial(room) : "V");
         draft.setText(inChat() ? room.draft : "");
         draft.setSelection(draft.length());
         if (inChat()) {
             for (ChatBook.Message m : room.messages) bubble(m);
-            if (room.messages.isEmpty()) hint("Public LoRa chat. Nearby radios can read messages.");
+            if (isPrivate()) hint("Encrypted chat. Tap the title to rename it.");
+            else if (room.messages.isEmpty()) hint("Public LoRa chat. Nearby radios can read messages.");
             bottom();
         } else {
             getSystemService(android.view.inputmethod.InputMethodManager.class)
@@ -252,6 +387,7 @@ public class MainActivity extends Activity {
     }
 
     private String initial(ChatBook.Room room) {
+        if (room.secret != null) return "P";
         return room.name.isEmpty() ? "G" : room.name.substring(0,1).toUpperCase(Locale.ROOT);
     }
 
@@ -286,25 +422,19 @@ public class MainActivity extends Activity {
             row.addView(meta);
             row.setOnClickListener(v -> show(room));
             if (!room.name.isEmpty()) row.setOnLongClickListener(v -> {
-                if (pendingRoom == room) {
-                    note("Wait for the pending message before leaving.");
-                    return true;
-                }
-                new AlertDialog.Builder(this).setTitle("Leave " + room.title() + "?")
-                    .setMessage("This clears the local conversation and its draft.")
-                    .setNegativeButton("Cancel",null)
-                    .setPositiveButton("Leave",(dialog,i) -> {
-                        book.rooms.remove(room.name);
-                        saveRooms();
-                        listChats();
-                    }).show();
+                if (room.secret == null) confirmLeave(room);
+                else new AlertDialog.Builder(this).setTitle(room.title())
+                        .setItems(new String[]{"Rename chat","Leave chat"},(d,i) -> {
+                            if (i == 0) renameDialog(room);
+                            else confirmLeave(room);
+                        }).show();
                 return true;
             });
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2);
             p.bottomMargin = dp(5);
             history.addView(row,p);
         }
-        if (book.rooms.size()==1) hint("Tap + to join a group.");
+        if (book.rooms.size()==1) hint("Tap + to start a private chat or join a group.");
         if (!connected()) hint("Pair Voyager_XXXX in Bluetooth settings, then tap Connect.");
     }
 
@@ -346,6 +476,13 @@ public class MainActivity extends Activity {
             play.setOnClickListener(v -> sharing.voice.play(android.net.Uri.parse(m.audioUri),play));
             box.addView(play);
         }
+        if (m.attachment != null) {
+            TextView save = line("Save a copy",15,GREEN);
+            save.setMinHeight(dp(48));
+            save.setGravity(Gravity.CENTER_VERTICAL);
+            save.setOnClickListener(v -> sharing.exportPrivate(m.attachment,m.text));
+            box.addView(save);
+        }
         if (m.text.matches("geo:-?[0-9]{1,2}\\.[0-9]{6},-?[0-9]{1,3}\\.[0-9]{6}")) {
             TextView map = line("Open map",15,GREEN);
             map.setOnClickListener(v -> {
@@ -367,7 +504,22 @@ public class MainActivity extends Activity {
         if (history.getChildCount()>150) history.removeViewAt(0);
     }
 
-    // File offers are not group-addressed. Keep received clips in General.
+    void privateAttachment(ChatBook.Room target, File file, String name, boolean audio) {
+        boolean mine = file == null;
+        ChatBook.Message message = book.add(target,mine ? "You" : "Private peer",name,mine);
+        if (mine) message.status = "Peer verified";
+        message.attachment = file;
+        if (audio) message.audioUri = android.net.Uri.fromFile(file).toString();
+        if (target == book.open) {
+            bubble(message);
+            bottom();
+        } else {
+            if (!inChat()) listChats();
+            if (!mine) note("Attachment received in " + target.title());
+        }
+    }
+
+    // Public file offers are not group-addressed. Keep received clips in General.
     void audioReceived(String name, android.net.Uri uri) {
         ChatBook.Room general = book.rooms.get("");
         ChatBook.Message message = book.add(general,"LoRa audio",name,false);
@@ -418,6 +570,11 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == CAMERA_PERMISSION) {
+            if (results.length > 0 && results[0] == 0) startPairing(false);
+            else note("Camera permission is needed to scan. You can still show a QR code.");
+            return;
+        }
         if (code == VoiceNotes.PERMISSION) {
             if (results.length > 0 && results[0]==0 && hasWindowFocus()) sharing.voice.record();
             else if (results.length > 0 && results[0]==0) note("Microphone enabled. Tap the mic to record.");
@@ -450,6 +607,8 @@ public class MainActivity extends Activity {
                     link.setText("Disconnect");
                     send.setEnabled(true);
                     send.setAlpha(1f);
+                    for (ChatBook.Room room : book.rooms.values())
+                        if (room.pendingTitle) syncTitle(room,3);
                     if (!inChat()) listChats();
                 });
                 Reader in = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
@@ -481,8 +640,21 @@ public class MainActivity extends Activity {
             return;
         }
         if (text.isEmpty()) return;
+        String payload = text;
+        if (isPrivate()) {
+            if (text.getBytes(UTF_8).length > 63) {
+                note("Private messages allow 63 UTF-8 bytes. Shorten your text.");
+                return;
+            }
+            if (!typed || sos) { note("Use the private attachment menu for files and audio."); return; }
+            try { payload = book.open.secret.seal(text); }
+            catch (java.security.GeneralSecurityException e) {
+                note("Encryption failed. Message not sent.");
+                return;
+            }
+        }
         int id = new Random().nextInt(Integer.MAX_VALUE) + 1;
-        byte[] frame = ("{\"id\":" + id + ",\"text\":" + JSONObject.quote(text)
+        byte[] frame = ("{\"id\":" + id + ",\"text\":" + JSONObject.quote(payload)
             + ",\"group\":" + JSONObject.quote(book.open.name) + ",\"sos\":" + sos + "}\n").getBytes(UTF_8);
         typedMessage = typed;
         if (frame.length > 481) { note("Shorten your message."); return; }
@@ -541,14 +713,30 @@ public class MainActivity extends Activity {
             if (event.has("error")) { finishSend(event.getString("error"),false); return; }
             if ("lora_rx".equals(event.optString("response_type"))) {
                 JSONObject outer = new JSONObject(event.getString("lora_msg"));
-                if (outer.has("file")) { sharing.receive(outer.getString("file")); return; }
+                if (outer.has("file")) {
+                    String frameData = outer.getString("file");
+                    if (frameData.startsWith("N:")) receiveTitle(frameData);
+                    else sharing.receive(frameData);
+                    return;
+                }
                 JSONObject inner = new JSONObject(outer.getString("data"));
                 String type = inner.getString("pack_type");
                 boolean sos = "action".equals(type) && "sos".equals(inner.optString("data"));
-                ChatBook.Room room = book.rooms.get(sos ? "" : inner.optString("group"));
+                String group = sos ? "" : inner.optString("group");
+                ChatBook.Room room = book.rooms.get(group);
+                if (room == null && group.startsWith("!") && "msg".equals(type)) {
+                    pairing.receive(group,inner.getString("data"));
+                    return;
+                }
                 if (room == null || (!sos && !"msg".equals(type))) return;
                 String sender = outer.optString("name","Peer");
-                ChatBook.Message message = book.add(room,sender,sos ? "SOS" : inner.getString("data"),false);
+                String text = sos ? "SOS" : inner.getString("data");
+                if (room.secret != null) {
+                    text = room.secret.open(text);
+                    if (text == null) return;
+                    sender = "Private peer";
+                }
+                ChatBook.Message message = book.add(room,sender,text,false);
                 if (book.open == room) {
                     boolean atBottom = !scroll.canScrollVertically(1);
                     bubble(message);
@@ -573,6 +761,7 @@ public class MainActivity extends Activity {
     }
 
     private void disconnect(String reason) {
+        pairing.disconnect();
         sharing.disconnected();
         BluetoothSocket old = socket;
         socket = null;
@@ -583,6 +772,11 @@ public class MainActivity extends Activity {
         send.setEnabled(false);
         link.setText("Connect");
         state.setText(reason);
+    }
+
+    @Override protected void onPause() {
+        pairing.cancel();
+        super.onPause();
     }
 
     @Override protected void onStop() {

@@ -1,0 +1,4 @@
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/voyager_sky"/>
+    <foreground android:drawable="@drawable/voyager_signal"/>
+</adaptive-icon>
