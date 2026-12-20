@@ -806,6 +806,9 @@ void setupTasks()
     if (xTaskCreatePinnedToCore(btn_intrupt, "buttons", 4096, NULL, 2, NULL, 1) != pdPASS)
         halt_boot("button task");
 
+#ifdef VOYAGER_COMPANION
+    return;
+#endif
     // Telemetry tasks are non-critical: failure just disables SSE updates.
     if (xTaskCreatePinnedToCore(get_heap_info, "get_heap_info", 4096, NULL, 1, NULL, 1) != pdPASS)
         serial_print("heap task create failed");

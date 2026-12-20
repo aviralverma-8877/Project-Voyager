@@ -662,3 +662,7 @@ This project is licensed under the MIT License - see the [LICENSE](LICENSE) file
 Made with ❤️ for the IoT and maker community
 
 </div>
+
+## Bluetooth edition
+
+See [Android companion and Bluetooth firmware](android/README.md) for builds, pairing and LoRa chat.

@@ -301,7 +301,11 @@ static void send_tx_result(uint32_t id, bool ok, bool no_ack)
     doc["username"] = get_username();
     String out;
     serializeJson(doc, out);
+#ifdef VOYAGER_COMPANION
+    companion_send(out);
+#else
     send_to_ws(out);
+#endif
 }
 
 // Contract 3: tx_started {id, expected_ms, attempts}, sent when the TX task takes the
@@ -318,7 +322,11 @@ static void send_tx_started(uint32_t id, size_t payload_len)
     doc["attempts"] = TX_ATTEMPTS;
     String out;
     serializeJson(doc, out);
+#ifdef VOYAGER_COMPANION
+    companion_send(out);
+#else
     send_to_ws(out);
+#endif
 }
 
 // Sends one queued packet with ACK/retry. Returns true on ACK 1.
@@ -623,5 +631,9 @@ void send_msg_to_ws(const String& data)
     doc["lora_msg"] = data;
     String val;
     serializeJson(doc, val);
+#ifdef VOYAGER_COMPANION
+    companion_send(val);
+#else
     send_to_ws(val);
+#endif
 }

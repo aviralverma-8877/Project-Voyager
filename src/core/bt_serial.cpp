@@ -8,6 +8,7 @@
 
 #ifdef VOYAGER_BT_ENABLED
 #include <BluetoothSerial.h>
+#include <core/tasks.h>
 // BluetoothSerial instance. Only initialized if bt_enabled is true at boot.
 static BluetoothSerial SerialBT;
 static bool bt_initialized = false;
@@ -89,11 +90,14 @@ bool start_bt_serial()
     BtConfig cfg = get_bt_config();
     serial_print("Starting BluetoothSerial: " + cfg.bt_name);
 
+    SerialBT.enableSSP();
     if (SerialBT.begin(cfg.bt_name)) {
         bt_initialized = true;
         // Save enabled state so get_bt_config reports correct status
         cfg.bt_enabled = true;
+#ifndef VOYAGER_COMPANION
         save_bt_config(cfg);
+#endif
         serial_print("BluetoothSerial started successfully");
         return true;
     } else {
@@ -204,3 +208,77 @@ size_t active_serial_print(const String& str)
 #endif
     return Serial.print(str);
 }
+
+#ifdef VOYAGER_COMPANION
+#include <web/web_server.h>
+
+// Each write is one SPP queue item, even when RX and TX tasks report together.
+void companion_send(String line)
+{
+    if (!SerialBT.hasClient()) return;
+    line += '\n';
+    SerialBT.write((const uint8_t*)line.c_str(), line.length());
+}
+
+static void accept_chat(const char* line)
+{
+    JsonDocument request;
+    if (deserializeJson(request, line) || !request["id"].is<uint32_t>() ||
+        !request["id"].as<uint32_t>() || !request["text"].is<const char*>() ||
+        !request["text"].as<const char*>()[0]) {
+        companion_send(R"({"error":"Invalid chat request"})");
+        return;
+    }
+    JsonDocument inner, envelope;
+    inner["pack_type"] = "msg";
+    inner["data"] = request["text"];
+    String body;
+    serializeJson(inner, body);
+    envelope["data"] = body;
+    envelope["mac"] = WiFi.macAddress();
+    envelope["name"] = get_username();
+    if (measureJson(envelope) > LORA_MAX_PAYLOAD) {
+        companion_send(R"({"error":"Message too long for LoRa. Shorten it and retry."})");
+        return;
+    }
+    QueueParam* packet = new (std::nothrow) QueueParam();
+    if (packet) {
+        packet->id = request["id"].as<uint32_t>();
+        packet->type = LORA_MSG;
+        serializeJson(envelope, packet->message);
+        if (!inner.overflowed() && !envelope.overflowed() &&
+            body.length() == measureJson(inner) && packet->message.length() == measureJson(envelope) &&
+            xQueueSend(send_packets, &packet, 0) == pdTRUE) return;
+        delete packet;
+    }
+    companion_send(R"({"error":"Radio queue busy. Retry later."})");
+}
+
+void companion_task(void*)
+{
+    char line[481];
+    size_t used = 0;
+    for (;;) {
+        if (!SerialBT.hasClient()) {
+            used = 0;
+            while (SerialBT.available()) SerialBT.read();
+        }
+        while (SerialBT.hasClient() && SerialBT.available()) {
+            int c = SerialBT.read();
+            if (c < 0) break;
+            if (c == '\n') {
+                if (used < sizeof(line)) {
+                    line[used] = 0;
+                    accept_chat(line);
+                } else {
+                    companion_send(R"({"error":"Request too long"})");
+                }
+                used = 0;
+            } else if (used < sizeof(line)) {
+                line[used++] = (char)c;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+#endif

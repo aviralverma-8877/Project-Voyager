@@ -90,4 +90,8 @@ inline BtConfig bt_parse_config(const char* json, const String& mac_str) {
     return cfg;
 }
 
+#ifdef VOYAGER_COMPANION
+void companion_task(void*);
+void companion_send(String line);
+#endif
 #endif // BT_SERIAL_H

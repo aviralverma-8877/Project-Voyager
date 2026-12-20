@@ -70,6 +70,15 @@ void setup() {
   }
 
   config_gpios();
+#ifdef VOYAGER_COMPANION
+  load_username();
+  setupTasks();
+  oled_status("Starting LoRa");
+  config_lora();
+  if (!start_bt_serial()) halt("Bluetooth error", "SPP failed");
+  create_task(companion_task, "companion", 6144, 1, NULL);
+  oled_status(get_bt_config().bt_name.c_str());
+#else
   get_lora_serial();     // defaults to false without FS
   load_username();       // defaults to MAC without FS
   // Note: device_mode config exists but is reserved for future use (e.g., BLE, LoRa-only).
@@ -104,6 +113,7 @@ void setup() {
 
   serial_print("config done");
   oled_status("Ready");   // STA path overwrites this with "WiFi connected" later
+#endif
 }
 
 void loop() {

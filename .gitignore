@@ -10,3 +10,5 @@ __pycache__/
 tools/voyager-link/dist/
 tools/voyager-link/voyager-link.exe
 tools/voyager-link/wintun/
+
+/android/build/
