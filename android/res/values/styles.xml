@@ -1,0 +1,18 @@
+<resources>
+    <style name="Voyager" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:windowBackground">#0a0e27</item>
+        <item name="android:statusBarColor">#0a0e27</item>
+        <item name="android:navigationBarColor">#0a0e27</item>
+        <item name="android:colorAccent">#00ff88</item>
+        <item name="android:alertDialogTheme">@style/VoyagerDialog</item>
+    </style>
+    <style name="VoyagerDialog" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:fontFamily">monospace</item>
+        <item name="android:colorAccent">#00ff88</item>
+        <item name="android:colorBackground">#0a0e27</item>
+        <item name="android:textColorPrimary">#e5faff</item>
+        <item name="android:textColorSecondary">#00ccff</item>
+        <item name="android:windowBackground">@drawable/panel</item>
+    </style>
+</resources>

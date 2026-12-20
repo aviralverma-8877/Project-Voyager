@@ -33,13 +33,13 @@ grant Nearby devices access if prompted and select the paired node.
 
 ## Use two or more phones
 
-Install version 1.1 on each phone and update each Voyager to the matching
+Install version 1.2 on each phone and update each Voyager to the matching
 Bluetooth build. Keep the app open during transfers. Pair each phone with
 its own board. All nodes must use matching radio settings.
 
 - **General chat** displays ungrouped messages. A peer acknowledgment means
   a radio received the packet. It does not confirm that a person read it.
-- **Choose group** under **Share, groups & SOS** joins a case-sensitive
+- **Choose group** under **Share & SOS** joins a case-sensitive
   channel of up to 16 letters, digits, underscores or hyphens. Enter the same
   name on each phone. Clear it to return to General. Named groups broadcast
   once without acknowledgments. History is temporary and includes previously

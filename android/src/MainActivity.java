@@ -3,7 +3,8 @@ package org.voyager.radio;
 import android.app.*;
 import android.bluetooth.*;
 import android.content.Intent;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Typeface;
+import static org.voyager.radio.VoyagerTheme.*;
 import android.os.*;
 import android.provider.Settings;
 import android.view.*;
@@ -16,10 +17,10 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 public class MainActivity extends Activity {
     private static final UUID SPP = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB");
     private static final String CONNECT = "android.permission.BLUETOOTH_CONNECT";
-    private static final int MINT = 0xff76e6c5, WHITE = 0xffedf5fa;
+    private VoyagerTheme theme;
     private BluetoothSocket socket;
     private Button link, send;
-    private TextView state;
+    private TextView state, help;
     private EditText draft;
     private ScrollView scroll;
     private LinearLayout history;
@@ -36,6 +37,7 @@ public class MainActivity extends Activity {
 
     private TextView label(String value, int size, int color) {
         TextView t = new TextView(this);
+        t.setTypeface(Typeface.MONOSPACE);
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
@@ -46,34 +48,67 @@ public class MainActivity extends Activity {
     private Button button(String title) {
         Button b = new Button(this);
         b.setText(title);
-        b.setAllCaps(false);
-        b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(MINT));
-        b.setTextColor(0xff092630);
+        theme.button(b,true);
         return b;
     }
 
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
+        theme = new VoyagerTheme(getResources().getDisplayMetrics().density);
+        FrameLayout screen = new FrameLayout(this);
+        screen.setBackground(theme.grid());
+        screen.setFitsSystemWindows(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(0xff0d1926);
-        root.setPadding(dp(14), dp(12), dp(14), dp(12));
-        root.setFitsSystemWindows(true);
-        LinearLayout top = new LinearLayout(this);
-        top.addView(label("Voyager", 28, WHITE), new LinearLayout.LayoutParams(0,-2,1));
+        root.setPadding(dp(12),dp(10),dp(12),dp(10));
+        screen.addView(root);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setBackground(theme.header());
+        header.setPadding(dp(16),dp(8),dp(16),dp(10));
+        TextView title = label("PROJECT VOYAGER",26,GREEN);
+        title.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
+        title.setGravity(Gravity.CENTER);
+        title.setLetterSpacing(0.10f);
+        title.setShadowLayer(dp(10),0,0,0x9900ff88);
+        title.setMaxLines(1);
+        title.setAutoSizeTextTypeUniformWithConfiguration(12,26,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+        header.addView(title,new LinearLayout.LayoutParams(-1,dp(48)));
+        state = label("Offline  /  LoRa chat",14,CYAN);
+        state.setPadding(0,0,0,dp(4));
+        state.setGravity(Gravity.CENTER);
+        state.setMaxLines(2);
+        state.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        header.addView(state);
+        root.addView(header);
+        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            // Keep the conversation visible above the keyboard on short screens.
+            title.setVisibility(b-t < dp(420) ? View.GONE : View.VISIBLE);
+            header.setVisibility(b-t < dp(270) ? View.GONE : View.VISIBLE);
+        });
+        LinearLayout actions = new LinearLayout(this);
+        actions.setPadding(0,dp(10),0,dp(4));
         link = button("Connect");
-        top.addView(link);
-        root.addView(top);
-        state = label("Offline  /  LoRa chat", 14, MINT);
-        root.addView(state);
-        TextView progress = label("",13,MINT);
+        actions.setGravity(Gravity.CENTER_VERTICAL);
+        actions.addView(link);
+        share = new Button(this);
+        theme.button(share,false);
+        share.setMaxLines(2);
+        share.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        LinearLayout.LayoutParams shareSize = new LinearLayout.LayoutParams(0,-2,1);
+        shareSize.setMarginStart(dp(8));
+        actions.addView(share,shareSize);
+        root.addView(actions);
+        TextView progress = label("",13,CYAN);
+        progress.setSingleLine(true);
+        progress.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
         progress.setVisibility(View.GONE);
         root.addView(progress);
         sharing = new Sharing(this,progress);
-        share = button("");
         join(getPreferences(0).getString("group",""));
         share.setOnClickListener(v -> sharing.menu());
-        root.addView(share);
+
         scroll = new ScrollView(this);
         history = new LinearLayout(this);
         history.setOrientation(LinearLayout.VERTICAL);
@@ -81,18 +116,34 @@ public class MainActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout composer = new LinearLayout(this);
         draft = new EditText(this);
+        composer.setPadding(0,dp(8),0,0);
+        composer.setGravity(Gravity.CENTER_VERTICAL);
         draft.setHint("Short message");
+        draft.setTypeface(Typeface.MONOSPACE);
+        draft.setTextSize(16);
+        draft.setHintTextColor(0xff99b3c8);
+        draft.setBackground(theme.panel(NAVY,0xaa00ccff,9));
+        draft.setMinHeight(dp(48));
+        draft.setPadding(dp(12),dp(6),dp(12),dp(6));
         draft.setSingleLine(true);
         draft.setTextColor(WHITE);
         draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         draft.setOnEditorActionListener((v, action, event) -> { transmit(); return true; });
-        composer.addView(draft, new LinearLayout.LayoutParams(0,-2,1));
+        LinearLayout.LayoutParams draftSize = new LinearLayout.LayoutParams(0,-2,1);
+        draftSize.setMarginEnd(dp(8));
+        composer.addView(draft,draftSize);
         send = button("Send");
         send.setEnabled(false);
         composer.addView(send);
         root.addView(composer);
-        setContentView(root);
-        note("Pair Voyager_XXXX in Android Bluetooth settings, then tap Connect. A second LoRa node is needed for replies.", false);
+        setContentView(screen);
+        help = label("Pair Voyager_XXXX in Android Bluetooth settings, then tap Connect.",14,AMBER);
+        help.setPadding(dp(14),dp(12),dp(14),dp(12));
+        help.setBackground(theme.panel(0xf02b2530,AMBER,10));
+        help.setLineSpacing(dp(3),1);
+        LinearLayout.LayoutParams helpSize = new LinearLayout.LayoutParams(-1,-2);
+        helpSize.topMargin = dp(8);
+        history.addView(help,helpSize);
         link.setOnClickListener(v -> {
             if (socket == null) choose();
             else disconnect("Disconnected");
@@ -104,7 +155,8 @@ public class MainActivity extends Activity {
     String channel() { return group.isEmpty() ? "General" : "#" + group; }
     void join(String name) {
         group = name;
-        share.setText(channel() + "   /   Share, groups & SOS");
+        share.setText("Share & SOS\n" + channel());
+        share.setContentDescription(channel() + ", share, groups and SOS");
         getPreferences(0).edit().putString("group",group).apply();
     }
 
@@ -116,10 +168,10 @@ public class MainActivity extends Activity {
 
     TextView note(String text, boolean mine) {
         TextView t = label(text, 16, WHITE);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(mine ? 0xff155752 : 0xff213449);
-        bg.setCornerRadius(dp(12));
-        t.setBackground(bg);
+        t.setBackground(theme.panel(mine ? 0xf20b3035 : 0xf20a1933,
+            mine ? 0x9900ff88 : 0x9900ccff,10));
+        t.setPadding(dp(12),dp(9),dp(12),dp(9));
+        t.setLineSpacing(dp(2),1);
         t.setTextIsSelectable(true);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
         p.gravity = mine ? Gravity.END : Gravity.START;
@@ -175,6 +227,7 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (socket != s) return;
                     state.setText("Connected  /  " + name);
+                    history.removeView(help);
                     link.setText("Disconnect");
                     send.setEnabled(true);
                 });
