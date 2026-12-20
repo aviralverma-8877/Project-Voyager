@@ -62,30 +62,37 @@ final class Sharing implements Transfer.Host {
     void menu() {
         String[] actions = {"Send file","Compress and send photo","Share location","Choose group",
             "Broadcast SOS", "Cancel transfer"};
-        new AlertDialog.Builder(app).setTitle("LoRa sharing").setItems(actions,(d,i) -> {
-            if (i == 3) { group(); return; }
-            if (i == 5) { transfer.cancel(); return; }
-            if (!app.connected()) { app.note("Connect a Voyager first.",false); return; }
-            if (i == 4) {
-                confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
-                    () -> app.transmit("SOS",true));
-            } else if (i == 2) location();
-            else if (transfer.busy()) app.note("Finish or cancel the active transfer first.",false);
-            else app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                .addCategory(Intent.CATEGORY_OPENABLE).setType(i==0 ? "*/*" : "image/*"), i==0 ? FILE : PHOTO);
-        }).show();
+        AlertDialog sheet = new AlertDialog.Builder(app).setTitle("Share & SOS")
+            .setItems(actions,(d,i) -> action(i)).create();
+        sheet.getWindow().setGravity(android.view.Gravity.BOTTOM);
+        sheet.show();
     }
 
-    private void group() {
+    void photo() { action(1); }
+
+    private void action(int i) {
+        if (i == 3) { group(); return; }
+        if (i == 5) { transfer.cancel(); return; }
+        if (!app.connected()) { app.note("Connect a Voyager first."); return; }
+        if (i == 4) {
+            confirm("Broadcast SOS to all nearby nodes?", "This does not contact emergency services.",
+                () -> app.transmit("SOS",true));
+        } else if (i == 2) location();
+        else if (transfer.busy()) app.note("Finish or cancel the active transfer first.");
+        else app.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType(i==0 ? "*/*" : "image/*"), i==0 ? FILE : PHOTO);
+    }
+
+    void group() {
         EditText input = new EditText(app);
-        input.setText(app.group);
+        input.setSingleLine(true);
         input.setHint("Blank for general chat");
         new AlertDialog.Builder(app).setTitle("Group name")
             .setMessage("Use the same name on each phone. Groups filter messages locally. Anyone can read radio traffic.")
             .setView(input).setPositiveButton("Join",(d,i) -> {
                 String group = input.getText().toString().trim();
                 if (group.matches("[A-Za-z0-9_-]{0,16}")) app.join(group);
-                else app.note("Use up to 16 letters, digits, _ or -.",false);
+                else app.note("Use up to 16 letters, digits, _ or -.");
             }).setNegativeButton("Cancel",null).show();
     }
 
@@ -108,15 +115,16 @@ final class Sharing implements Transfer.Host {
         stopLocation();
         String provider = app.checkSelfPermission(fine)==0 && locations.isProviderEnabled("gps") ? "gps" : "network";
         if (!locations.isProviderEnabled(provider)) {
-            app.note("Enable GPS and precise location for offline sharing.",false);
+            app.note("Enable GPS and precise location for offline sharing.");
             return;
         }
-        app.note("Waiting for a location fix...",false);
+        app.note("Waiting for a location fix...");
         listener = new LocationListener() {
             public void onLocationChanged(Location l) {
                 if (listener != this) return;
                 stopLocation();
                 String coords = String.format(java.util.Locale.US,"geo:%.6f,%.6f",l.getLatitude(),l.getLongitude());
+                if (!app.inChat()) { app.note("Open a chat to share your location."); return; }
                 confirm("Share location in " + app.channel() + "?",coords + "\nNearby radios can read these coordinates.",
                     () -> app.transmit(coords,false));
             }
@@ -127,7 +135,7 @@ final class Sharing implements Transfer.Host {
         LocationListener attempt = listener;
         locations.requestLocationUpdates(provider,0,0,listener);
         timer.postDelayed(() -> {
-            if (listener == attempt) { stopLocation(); app.note("No location fix. Try outdoors.",false); }
+            if (listener == attempt) { stopLocation(); app.note("No location fix. Try outdoors."); }
         },60000);
     }
 
@@ -181,11 +189,11 @@ final class Sharing implements Transfer.Host {
                     if (app.isDestroyed()) return;
                     confirm("Offer " + name + "?",bytes.length + " bytes. All nearby radios can read the file. The first phone to accept receives it.",() -> {
                         if (app.connected() && !transfer.busy()) transfer.send(name,bytes,now());
-                        else app.note("Connect and finish any active transfer first.",false);
+                        else app.note("Connect and finish any active transfer first.");
                     });
                 });
             } catch (IOException | RuntimeException e) {
-                app.runOnUiThread(() -> app.note("Cannot read selection. Choose a file up to 4 MiB.",false));
+                app.runOnUiThread(() -> app.note("Cannot read selection. Choose a file up to 4 MiB."));
             }
         }).start();
     }
@@ -224,13 +232,13 @@ final class Sharing implements Transfer.Host {
                     if (resolver.update(uri,values,null,null)==0) throw new IOException();
                 }
                 file.delete();
-                app.runOnUiThread(() -> app.note(downloads ? "Saved to Downloads" : "File saved",false));
+                app.runOnUiThread(() -> app.note(downloads ? "Saved to Downloads" : "File saved"));
             } catch (IOException | RuntimeException e) {
                 if (downloads && uri != null) {
                     try { resolver.delete(uri,null,null); } catch (RuntimeException ignored) {}
                 }
                 app.runOnUiThread(() -> {
-                    app.note("Could not save. Choose another destination.",false);
+                    app.note("Could not save. Choose another destination.");
                     if (!app.isDestroyed()) export(file,downloads ? name : "download.bin");
                 });
             }

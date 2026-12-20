@@ -19,17 +19,16 @@ public class MainActivity extends Activity {
     private static final String CONNECT = "android.permission.BLUETOOTH_CONNECT";
     private VoyagerTheme theme;
     private BluetoothSocket socket;
-    private Button link, send;
-    private TextView state, help;
+    private Button link;
+    private ImageButton send;
+    private TextView state;
     private EditText draft;
     private ScrollView scroll;
     private LinearLayout history;
     private int pending;
     private TextView receipt;
     private Sharing sharing;
-    String group = "";
-    private Button share;
-    private boolean clearDraft;
+    private boolean typedMessage;
     private final java.util.concurrent.ExecutorService writer =
         java.util.concurrent.Executors.newSingleThreadExecutor();
 
@@ -52,6 +51,41 @@ public class MainActivity extends Activity {
         return b;
     }
 
+    private final ChatBook book = new ChatBook();
+    private LinearLayout composer, chatsBar;
+    private TextView title, avatar;
+    private ImageButton back;
+    private ChatBook.Message pendingMessage;
+    private ChatBook.Room pendingRoom;
+
+    private ImageButton icon(int resource, String description) {
+        ImageButton b = new ImageButton(this);
+        b.setImageResource(resource);
+        b.setContentDescription(description);
+        b.setTooltipText(description);
+        b.setBackgroundResource(android.R.drawable.list_selector_background);
+        b.setLayoutParams(new LinearLayout.LayoutParams(dp(48),dp(48)));
+        return b;
+    }
+
+    private TextView initials(String name) {
+        TextView t = label(name,18,GREEN);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0,0,0,0);
+        t.setBackground(theme.panel(0xff103940,0x6600ff88,30));
+        t.setLayoutParams(new LinearLayout.LayoutParams(dp(42),dp(42)));
+        return t;
+    }
+
+    private TextView line(String value, int size, int color) {
+        TextView t = label(value,size,color);
+        t.setTypeface(Typeface.DEFAULT);
+        t.setPadding(dp(10),0,dp(6),0);
+        t.setMaxLines(1);
+        t.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        return t;
+    }
+
     @Override public void onCreate(Bundle saved) {
         super.onCreate(saved);
         theme = new VoyagerTheme(getResources().getDisplayMetrics().density);
@@ -60,104 +94,259 @@ public class MainActivity extends Activity {
         screen.setFitsSystemWindows(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(12),dp(10),dp(12),dp(10));
         screen.addView(root);
-
         LinearLayout header = new LinearLayout(this);
-        header.setOrientation(LinearLayout.VERTICAL);
-        header.setBackground(theme.header());
-        header.setPadding(dp(16),dp(8),dp(16),dp(10));
-        TextView title = label("PROJECT VOYAGER",26,GREEN);
+        header.setBackgroundColor(NAVY);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(6),dp(8),dp(10),dp(8));
+        back = icon(R.drawable.ic_back,"Back to chats");
+        back.setOnClickListener(v -> show(null));
+        header.addView(back);
+        avatar = initials("V");
+        header.addView(avatar);
+        LinearLayout identity = new LinearLayout(this);
+        identity.setOrientation(LinearLayout.VERTICAL);
+        title = line("",19,GREEN);
         title.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);
-        title.setGravity(Gravity.CENTER);
-        title.setLetterSpacing(0.10f);
-        title.setShadowLayer(dp(10),0,0,0x9900ff88);
-        title.setMaxLines(1);
-        title.setAutoSizeTextTypeUniformWithConfiguration(12,26,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-        header.addView(title,new LinearLayout.LayoutParams(-1,dp(48)));
-        state = label("Offline  /  LoRa chat",14,CYAN);
-        state.setPadding(0,0,0,dp(4));
-        state.setGravity(Gravity.CENTER);
+        title.setShadowLayer(dp(6),0,0,0x6600ff88);
+        identity.addView(title);
+        state = line("LoRa offline",13,CYAN);
         state.setMaxLines(2);
-        state.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        header.addView(state);
-        root.addView(header);
-        root.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
-            // Keep the conversation visible above the keyboard on short screens.
-            title.setVisibility(b-t < dp(420) ? View.GONE : View.VISIBLE);
-            header.setVisibility(b-t < dp(270) ? View.GONE : View.VISIBLE);
-        });
-        LinearLayout actions = new LinearLayout(this);
-        actions.setPadding(0,dp(10),0,dp(4));
+        identity.addView(state);
+        header.addView(identity,new LinearLayout.LayoutParams(0,-2,1));
         link = button("Connect");
-        actions.setGravity(Gravity.CENTER_VERTICAL);
-        actions.addView(link);
-        share = new Button(this);
-        theme.button(share,false);
-        share.setMaxLines(2);
-        share.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams shareSize = new LinearLayout.LayoutParams(0,-2,1);
-        shareSize.setMarginStart(dp(8));
-        actions.addView(share,shareSize);
-        root.addView(actions);
+        link.setTextSize(12);
+        header.addView(link);
+        root.addView(header);
+
+        chatsBar = new LinearLayout(this);
+        chatsBar.setGravity(Gravity.CENTER_VERTICAL);
+        chatsBar.setPadding(dp(6),0,dp(6),0);
+        TextView heading = line("Chats",23,WHITE);
+        heading.setTypeface(Typeface.DEFAULT_BOLD);
+        chatsBar.addView(heading,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton add = icon(R.drawable.ic_add,"Join group");
+        chatsBar.addView(add);
+        root.addView(chatsBar);
         TextView progress = label("",13,CYAN);
-        progress.setSingleLine(true);
-        progress.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
+        progress.setMaxLines(2);
+        progress.setEllipsize(android.text.TextUtils.TruncateAt.END);
         progress.setVisibility(View.GONE);
         root.addView(progress);
         sharing = new Sharing(this,progress);
-        join(getPreferences(0).getString("group",""));
-        share.setOnClickListener(v -> sharing.menu());
+        add.setOnClickListener(v -> sharing.group());
+        progress.setOnClickListener(v -> { if (inChat()) sharing.menu(); });
 
         scroll = new ScrollView(this);
         history = new LinearLayout(this);
         history.setOrientation(LinearLayout.VERTICAL);
+        history.setPadding(dp(10),dp(6),dp(10),dp(10));
         scroll.addView(history);
-        root.addView(scroll, new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout composer = new LinearLayout(this);
+        root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        composer = new LinearLayout(this);
+        composer.setPadding(dp(8),dp(6),dp(8),dp(8));
+        composer.setGravity(Gravity.BOTTOM);
+        LinearLayout field = new LinearLayout(this);
+        field.setGravity(Gravity.CENTER_VERTICAL);
+        field.setBackground(theme.panel(0xff132442,0x5500ccff,24));
         draft = new EditText(this);
-        composer.setPadding(0,dp(8),0,0);
-        composer.setGravity(Gravity.CENTER_VERTICAL);
-        draft.setHint("Short message");
-        draft.setTypeface(Typeface.MONOSPACE);
+        draft.setHint("Message");
+        draft.setTypeface(Typeface.DEFAULT);
         draft.setTextSize(16);
         draft.setHintTextColor(0xff99b3c8);
-        draft.setBackground(theme.panel(NAVY,0xaa00ccff,9));
+        draft.setBackground(null);
         draft.setMinHeight(dp(48));
-        draft.setPadding(dp(12),dp(6),dp(12),dp(6));
+        draft.setPadding(dp(16),dp(8),0,dp(8));
         draft.setSingleLine(true);
         draft.setTextColor(WHITE);
         draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEND);
         draft.setOnEditorActionListener((v, action, event) -> { transmit(); return true; });
-        LinearLayout.LayoutParams draftSize = new LinearLayout.LayoutParams(0,-2,1);
-        draftSize.setMarginEnd(dp(8));
-        composer.addView(draft,draftSize);
-        send = button("Send");
+        field.addView(draft,new LinearLayout.LayoutParams(0,-2,1));
+        ImageButton clip = icon(R.drawable.ic_clip,"Attachments and SOS");
+        clip.setOnClickListener(v -> sharing.menu());
+        field.addView(clip);
+        ImageButton photo = icon(R.drawable.ic_photo,"Send compressed photo");
+        photo.setOnClickListener(v -> sharing.photo());
+        field.addView(photo);
+        LinearLayout.LayoutParams fieldSize = new LinearLayout.LayoutParams(0,-2,1);
+        fieldSize.setMarginEnd(dp(6));
+        composer.addView(field,fieldSize);
+        send = icon(R.drawable.ic_send,"Send message");
+        send.setBackground(theme.panel(GREEN,GREEN,24));
         send.setEnabled(false);
+        send.setAlpha(0.45f);
         composer.addView(send);
         root.addView(composer);
         setContentView(screen);
-        help = label("Pair Voyager_XXXX in Android Bluetooth settings, then tap Connect.",14,AMBER);
-        help.setPadding(dp(14),dp(12),dp(14),dp(12));
-        help.setBackground(theme.panel(0xf02b2530,AMBER,10));
-        help.setLineSpacing(dp(3),1);
-        LinearLayout.LayoutParams helpSize = new LinearLayout.LayoutParams(-1,-2);
-        helpSize.topMargin = dp(8);
-        history.addView(help,helpSize);
         link.setOnClickListener(v -> {
             if (socket == null) choose();
             else disconnect("Disconnected");
         });
         send.setOnClickListener(v -> transmit());
+        for (String name : getPreferences(0).getStringSet("rooms",Collections.emptySet())) book.join(name);
+        book.join(getPreferences(0).getString("group",""));
+        show(null);
     }
 
     boolean connected() { return socket != null && (send.isEnabled() || pending != 0); }
-    String channel() { return group.isEmpty() ? "General" : "#" + group; }
+    boolean inChat() { return book.open != null; }
+    String channel() { return inChat() ? book.open.title() : "Chats"; }
     void join(String name) {
-        group = name;
-        share.setText("Share & SOS\n" + channel());
-        share.setContentDescription(channel() + ", share, groups and SOS");
-        getPreferences(0).edit().putString("group",group).apply();
+        ChatBook.Room room = book.join(name);
+        saveRooms();
+        show(room);
+    }
+
+    private void saveRooms() {
+        getPreferences(0).edit().remove("group").putStringSet("rooms",new HashSet<>(book.rooms.keySet())).apply();
+    }
+
+    @Override public void onBackPressed() {
+        if (inChat()) show(null);
+        else super.onBackPressed();
+    }
+
+    private String time(ChatBook.Message m) {
+        return android.text.format.DateFormat.getTimeFormat(this).format(new Date(m.time));
+    }
+
+    private void show(ChatBook.Room room) {
+        if (inChat()) book.open.draft = draft.getText().toString();
+        book.select(room);
+        history.removeAllViews();
+        receipt = null;
+        int visibility = inChat() ? View.VISIBLE : View.GONE;
+        back.setVisibility(visibility);
+        composer.setVisibility(visibility);
+        chatsBar.setVisibility(inChat() ? View.GONE : View.VISIBLE);
+        title.setText(inChat() ? channel() : "VOYAGER");
+        avatar.setText(inChat() ? initial(room) : "V");
+        draft.setText(inChat() ? room.draft : "");
+        draft.setSelection(draft.length());
+        if (inChat()) {
+            for (ChatBook.Message m : room.messages) bubble(m);
+            if (room.messages.isEmpty()) hint("Public LoRa chat. Nearby radios can read messages.");
+            bottom();
+        } else {
+            getSystemService(android.view.inputmethod.InputMethodManager.class)
+                .hideSoftInputFromWindow(draft.getWindowToken(),0);
+            listChats();
+            scroll.scrollTo(0,0);
+        }
+    }
+
+    private String initial(ChatBook.Room room) {
+        return room.name.isEmpty() ? "G" : room.name.substring(0,1).toUpperCase(Locale.ROOT);
+    }
+
+    private void listChats() {
+        history.removeAllViews();
+        for (ChatBook.Room room : book.recent()) {
+            ChatBook.Message last = room.last();
+            LinearLayout row = new LinearLayout(this);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(8),dp(13),dp(8),dp(13));
+            row.setBackground(theme.panel(0xee0a132d,0x3300ccff,14));
+            row.addView(initials(initial(room)));
+            LinearLayout info = new LinearLayout(this);
+            info.setOrientation(LinearLayout.VERTICAL);
+            TextView name = line(room.title(),17,WHITE);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            info.addView(name);
+            String preview = last == null ? "Tap to start chatting" : last.sender + ": " + last.text;
+            info.addView(line(room.draft.isEmpty() ? preview : "Draft: " + room.draft,14,
+                    room.draft.isEmpty() ? 0xffaec4d9 : AMBER));
+            row.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+            LinearLayout meta = new LinearLayout(this);
+            meta.setGravity(Gravity.END);
+            meta.setOrientation(LinearLayout.VERTICAL);
+            if (last != null) meta.addView(line(time(last),12,room.unread>0 ? GREEN : CYAN));
+            if (room.unread>0) {
+                TextView count = label(String.valueOf(room.unread),12,NAVY);
+                count.setPadding(dp(7),dp(2),dp(7),dp(2));
+                count.setBackground(theme.panel(GREEN,GREEN,14));
+                meta.addView(count);
+            }
+            row.addView(meta);
+            row.setOnClickListener(v -> show(room));
+            if (!room.name.isEmpty()) row.setOnLongClickListener(v -> {
+                if (pendingRoom == room) {
+                    note("Wait for the pending message before leaving.");
+                    return true;
+                }
+                new AlertDialog.Builder(this).setTitle("Leave " + room.title() + "?")
+                    .setMessage("This clears the local conversation and its draft.")
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Leave",(dialog,i) -> {
+                        book.rooms.remove(room.name);
+                        saveRooms();
+                        listChats();
+                    }).show();
+                return true;
+            });
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,-2);
+            p.bottomMargin = dp(5);
+            history.addView(row,p);
+        }
+        if (book.rooms.size()==1) hint("Tap + to join a group.");
+        if (!connected()) hint("Pair Voyager_XXXX in Bluetooth settings, then tap Connect.");
+    }
+
+    private void hint(String text) {
+        TextView t = label(text,13,0xffb9d1e4);
+        t.setGravity(Gravity.CENTER);
+        t.setTypeface(Typeface.DEFAULT);
+        history.addView(t);
+    }
+
+    private void bottom() {
+        scroll.post(() -> { if (inChat()) scroll.fullScroll(View.FOCUS_DOWN); });
+    }
+
+    private void bubble(ChatBook.Message m) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = theme.panel(
+            m.mine ? 0xff10433f : 0xff192944,0,15);
+        float l = dp(15), s = dp(3);
+        bg.setCornerRadii(m.mine ? new float[]{l,l,s,s,l,l,l,l} : new float[]{s,s,l,l,l,l,l,l});
+        box.setBackground(bg);
+        box.setPadding(dp(12),dp(7),dp(12),dp(6));
+        if (!m.mine) {
+            TextView who = line(m.sender,13,CYAN);
+            who.setPadding(0,0,0,dp(3));
+            who.setTypeface(Typeface.DEFAULT_BOLD);
+            box.addView(who);
+        }
+        TextView body = label(m.text,16,WHITE);
+        body.setTypeface(Typeface.DEFAULT);
+        body.setPadding(0,0,0,dp(2));
+        body.setTextIsSelectable(true);
+        box.addView(body);
+        if (m.text.matches("geo:-?[0-9]{1,2}\\.[0-9]{6},-?[0-9]{1,3}\\.[0-9]{6}")) {
+            TextView map = line("Open map",15,GREEN);
+            map.setOnClickListener(v -> {
+                try { startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(m.text))); }
+                catch (android.content.ActivityNotFoundException e) { note("No map app installed."); }
+            });
+            box.addView(map);
+        }
+        TextView meta = label(time(m) + "  " + m.status,11,0xffb6ddd8);
+        meta.setPadding(0,0,0,0);
+        LinearLayout.LayoutParams right = new LinearLayout.LayoutParams(-2,-2);
+        right.gravity = Gravity.END;
+        box.addView(meta,right);
+        if (m == pendingMessage) receipt = meta;
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
+        p.gravity = m.mine ? Gravity.END : Gravity.START;
+        p.setMargins(m.mine ? dp(46) : 0,dp(5),m.mine ? 0 : dp(46),0);
+        history.addView(box,p);
+        if (history.getChildCount()>150) history.removeViewAt(0);
+    }
+
+    private void updateStatus(String status) {
+        pendingMessage.status = status;
+        if (receipt != null) receipt.setText(time(pendingMessage) + "  " + status);
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
@@ -166,20 +355,8 @@ public class MainActivity extends Activity {
             sharing.result(code,data.getData());
     }
 
-    TextView note(String text, boolean mine) {
-        TextView t = label(text, 16, WHITE);
-        t.setBackground(theme.panel(mine ? 0xf20b3035 : 0xf20a1933,
-            mine ? 0x9900ff88 : 0x9900ccff,10));
-        t.setPadding(dp(12),dp(9),dp(12),dp(9));
-        t.setLineSpacing(dp(2),1);
-        t.setTextIsSelectable(true);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-2,-2);
-        p.gravity = mine ? Gravity.END : Gravity.START;
-        p.setMargins(mine ? dp(30) : 0, dp(6), mine ? 0 : dp(30), dp(6));
-        history.addView(t,p);
-        if (history.getChildCount() > 150) history.removeViewAt(0);
-        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
-        return t;
+    void note(String text) {
+        Toast.makeText(this,text,Toast.LENGTH_LONG).show();
     }
 
     private void choose() {
@@ -206,7 +383,7 @@ public class MainActivity extends Activity {
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
         if (code == 2) {
             if (checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0) sharing.location();
-            else note("Location permission denied.",false);
+            else note("Location permission denied.");
             return;
         }
         if (results.length > 0 && results[0] == 0) choose();
@@ -227,9 +404,10 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     if (socket != s) return;
                     state.setText("Connected  /  " + name);
-                    history.removeView(help);
                     link.setText("Disconnect");
                     send.setEnabled(true);
+                    send.setAlpha(1f);
+                    if (!inChat()) listChats();
                 });
                 Reader in = new BufferedReader(new InputStreamReader(s.getInputStream(), UTF_8));
                 StringBuilder buf = new StringBuilder();
@@ -255,24 +433,27 @@ public class MainActivity extends Activity {
 
     void transmit(String text, boolean sos) { transmit(text,sos,false); }
     private void transmit(String text, boolean sos, boolean typed) {
-        if (!send.isEnabled()) {
-            note("Message not sent. Connect and wait for any pending message.",false);
+        if (!inChat() || !send.isEnabled()) {
+            note("Message not sent. Connect and wait for any pending message.");
             return;
         }
         if (text.isEmpty()) return;
         int id = new Random().nextInt(Integer.MAX_VALUE) + 1;
         byte[] frame = ("{\"id\":" + id + ",\"text\":" + JSONObject.quote(text)
-            + ",\"group\":" + JSONObject.quote(group) + ",\"sos\":" + sos + "}\n").getBytes(UTF_8);
-        clearDraft = typed;
-        if (frame.length > 481) { note("Shorten your message.", false); return; }
-        draft.setEnabled(false);
+            + ",\"group\":" + JSONObject.quote(book.open.name) + ",\"sos\":" + sos + "}\n").getBytes(UTF_8);
+        typedMessage = typed;
+        if (frame.length > 481) { note("Shorten your message."); return; }
         pending = id;
         send.setEnabled(false);
-        note((sos ? "All nodes" : channel()) + "\n" + text, true);
-        receipt = note("Queued", true);
+        send.setAlpha(0.45f);
+        pendingRoom = book.open;
+        pendingMessage = book.add(pendingRoom,"You",sos ? "SOS (all nodes)" : text,true);
+        if (typed) draft.setText("");
+        bubble(pendingMessage);
+        bottom();
         write(frame);
         send.postDelayed(() -> {
-            if (pending == id) finishSend("Timed out. Delivery unknown.");
+            if (pending == id) finishSend("Delivery unknown",false);
         }, 180000);
     }
 
@@ -291,46 +472,57 @@ public class MainActivity extends Activity {
         });
     }
 
-    private void finishSend(String status) {
+    private void finishSend(String status, boolean ok) {
         if (pending == 0) return;
-        receipt.setText(status);
-        draft.setEnabled(true);
+        updateStatus(status);
+        if (!ok && typedMessage) {
+            if (book.open == pendingRoom) {
+                if (draft.length()==0) {
+                    draft.setText(pendingMessage.text);
+                    draft.setSelection(draft.length());
+                }
+            } else if (pendingRoom.draft.isEmpty()) pendingRoom.draft = pendingMessage.text;
+        }
         pending = 0;
+        pendingRoom = null;
+        pendingMessage = null;
+        receipt = null;
         send.setEnabled(socket != null);
+        send.setAlpha(socket == null ? 0.45f : 1f);
+        if (!inChat()) listChats();
     }
 
     private void receive(String frame) {
         try {
             JSONObject event = new JSONObject(frame);
-            if (event.has("error")) { finishSend(event.getString("error")); return; }
+            if (event.has("error")) { finishSend(event.getString("error"),false); return; }
             if ("lora_rx".equals(event.optString("response_type"))) {
                 JSONObject outer = new JSONObject(event.getString("lora_msg"));
                 if (outer.has("file")) { sharing.receive(outer.getString("file")); return; }
                 JSONObject inner = new JSONObject(outer.getString("data"));
                 String type = inner.getString("pack_type");
                 boolean sos = "action".equals(type) && "sos".equals(inner.optString("data"));
-                if (sos || ("msg".equals(type) && group.equals(inner.optString("group")))) {
-                    String text = inner.getString("data");
-                    TextView row = note(outer.optString("name","Peer") + " / " +
-                        (sos ? "SOS" : channel()) + "\n" + text,false);
-                    if (text.matches("geo:-?[0-9]{1,2}\\.[0-9]{6},-?[0-9]{1,3}\\.[0-9]{6}")) {
-                        row.append("\nOpen map");
-                        row.setOnClickListener(v -> {
-                            try { startActivity(new Intent(Intent.ACTION_VIEW,android.net.Uri.parse(text))); }
-                            catch (android.content.ActivityNotFoundException e) { note("No map app installed.",false); }
-                        });
-                    }
-                }
+                ChatBook.Room room = book.rooms.get(sos ? "" : inner.optString("group"));
+                if (room == null || (!sos && !"msg".equals(type))) return;
+                String sender = outer.optString("name","Peer");
+                ChatBook.Message message = book.add(room,sender,sos ? "SOS" : inner.getString("data"),false);
+                if (book.open == room) {
+                    boolean atBottom = !scroll.canScrollVertically(1);
+                    bubble(message);
+                    if (atBottom) bottom();
+                } else if (!inChat()) listChats();
+                else if (!sos) note("New message in " + room.title());
+                if (sos) new AlertDialog.Builder(this).setTitle("SOS")
+                    .setMessage("Radio alert from " + sender).setPositiveButton("OK",null).show();
             } else if (pending != 0 && event.optInt("id") == pending) {
-                if ("tx_started".equals(event.optString("response_type"))) receipt.setText("On air");
+                if ("tx_started".equals(event.optString("response_type"))) updateStatus("On air");
                 if ("tx_result".equals(event.optString("response_type"))) {
                     boolean ok = event.getInt("akn") == 1;
-                    if (ok && clearDraft) draft.setText("");
                     if (event.optBoolean("noack")) {
-                        finishSend(ok ? "Broadcast sent" : "Broadcast failed");
+                        finishSend(ok ? "\u2713 Broadcast" : "Broadcast failed",ok);
                         return;
                     }
-                    finishSend(ok ? "Peer acknowledged" : "No acknowledgment");
+                    finishSend(ok ? "\u2713\u2713 Radio ACK" : "No acknowledgment",ok);
                 }
             }
         } catch (JSONException ignored) { /* Ignore unrelated radio payloads. */ }
@@ -341,7 +533,9 @@ public class MainActivity extends Activity {
         BluetoothSocket old = socket;
         socket = null;
         if (old != null) try { old.close(); } catch (IOException ignored) {}
-        finishSend("Delivery unknown");
+        finishSend("Delivery unknown",false);
+        send.setAlpha(0.45f);
+        if (!inChat()) listChats();
         send.setEnabled(false);
         link.setText("Connect");
         state.setText(reason);

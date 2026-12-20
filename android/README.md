@@ -33,17 +33,22 @@ grant Nearby devices access if prompted and select the paired node.
 
 ## Use two or more phones
 
-Install version 1.2 on each phone and update each Voyager to the matching
+Install version 1.3 on each phone and update each Voyager to the matching
 Bluetooth build. Keep the app open during transfers. Pair each phone with
 its own board. All nodes must use matching radio settings.
 
-- **General chat** displays ungrouped messages. A peer acknowledgment means
-  a radio received the packet. It does not confirm that a person read it.
-- **Choose group** under **Share & SOS** joins a case-sensitive
-  channel of up to 16 letters, digits, underscores or hyphens. Enter the same
-  name on each phone. Clear it to return to General. Named groups broadcast
-  once without acknowledgments. History is temporary and includes previously
-  displayed channels.
+- **Chats** lists General and joined groups with previews and unread counts.
+  Tap a row to open the conversation. Back returns to the list. Long-press
+  a group row to leave. Joined names persist. Drafts and the last 150 messages
+  per conversation stay in memory during the session.
+- **General** displays ungrouped messages and SOS alerts. Double checks mean
+  a peer radio acknowledged the packet. They do not indicate a read receipt.
+- **+** joins a case-sensitive group. Enter the same name on each phone
+  using up to 16 letters, digits, underscores or hyphens. A single check
+  means the local radio broadcast the message. Groups have no delivery ACK.
+- Tap the **paperclip** in a conversation for files, photos, location and SOS.
+  The photo button opens the image picker directly. Files and SOS are public
+  across groups, even when initiated in a named chat.
 - **Share location** requests a fresh fix and shows coordinates for confirmation.
   Enable precise location for offline GPS. The approximate alternative needs
   a network location provider. Tap received coordinates to open a map app.
@@ -73,7 +78,8 @@ Sender identities are unverified. Use in a trusted setting.
 Run the transport tests from the repository root with a JDK on PATH.
 
 ```powershell
-javac -d android/build/test android/src/Transfer.java android/test/TransferTest.java
+javac -d android/build/test android/src/Transfer.java android/test/TransferTest.java android/src/ChatBook.java android/test/ChatBookTest.java
+java -ea -cp android/build/test org.voyager.radio.ChatBookTest
 java -ea -cp android/build/test org.voyager.radio.TransferTest
 ```
 

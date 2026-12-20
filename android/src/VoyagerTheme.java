@@ -40,31 +40,6 @@ final class VoyagerTheme {
         };
     }
 
-    Drawable header() {
-        return new GradientDrawable() {
-            final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-            {
-                setColor(0xe60a0e27);
-                setCornerRadius(14*density);
-                setStroke(Math.round(density),0x9900ff88);
-            }
-            @Override public void draw(Canvas canvas) {
-                super.draw(canvas);
-                Rect r = getBounds();
-                paint.setColor(GREEN);
-                paint.setStrokeWidth(1.5f*density);
-                for (int i=-1; i<=1; i+=2) {
-                    float x = i==1 ? r.left+8*density : r.right-8*density;
-                    for (int j=-1; j<=1; j+=2) {
-                        float y = j==1 ? r.top+8*density : r.bottom-8*density;
-                        canvas.drawLine(x,y,x+i*10*density,y,paint);
-                        canvas.drawLine(x,y,x,y+j*10*density,paint);
-                    }
-                }
-            }
-        };
-    }
-
     void button(Button b, boolean primary) {
         b.setGravity(Gravity.CENTER);
         b.setAllCaps(primary);
