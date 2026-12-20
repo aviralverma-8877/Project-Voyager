@@ -7,7 +7,7 @@ hardware version, copies the binaries into webflash/, and regenerates
 webflash/manifest-<n>.json with offsets read from the built partitions.bin.
 
 Usage:
-    python3 scripts/build_webflash.py [--yes] [--clean]
+    python3 scripts/build_webflash.py [--yes] [--clean] [--bluetooth]
     python3 scripts/build_webflash.py --check   # read-only: verify webflash/ as committed
 
 PlatformIO is located via the PIO environment variable, then `pio` on PATH,
@@ -31,6 +31,8 @@ ENVIRONMENTS = {
     1: 'esp_lora_v1_release',
     2: 'esp_lora_v2_release',
 }
+
+BT_ENVIRONMENTS = {v: f"esp_lora_v{v}_bt" for v in ENVIRONMENTS}
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEBFLASH_DIR = REPO_ROOT / 'webflash'
@@ -245,14 +247,14 @@ def copy(src, dst):
                   f" -> {dst.relative_to(REPO_ROOT)} ({src.stat().st_size / 1024:.1f} KiB)")
 
 
-def package():
+def package(directory, environments):
     print_header("Copying Files to WebFlash Directory")
-    WEBFLASH_DIR.mkdir(exist_ok=True)
+    directory.mkdir(exist_ok=True)
 
     # All versions share bootloader/partitions/boot_app0, so they must agree.
     shared = None
     layouts = {}
-    for version, env_name in ENVIRONMENTS.items():
+    for version, env_name in environments.items():
         env_dir = BUILD_DIR / env_name
         firmware = require(env_dir / 'firmware.bin')
         littlefs = require(env_dir / 'littlefs.bin')
@@ -264,7 +266,7 @@ def package():
         elif (bootloader.read_bytes() != shared[0].read_bytes() or
               partitions.read_bytes() != shared[1].read_bytes()):
             raise BuildError(f"{env_name} bootloader/partitions differ from "
-                             f"{ENVIRONMENTS[1]}; manifests share one copy")
+                             f"{environments[1]}; manifests share one copy")
 
         layout = flash_layout(partitions)
         for kind, binary in (('app', firmware), ('fs', littlefs)):
@@ -273,59 +275,62 @@ def package():
                                  f"'{layout[kind]['label']}' ({layout[kind]['size']} B)")
         layouts[version] = layout
 
-        copy(firmware, WEBFLASH_DIR / f'firmware-{version}.bin')
-        copy(littlefs, WEBFLASH_DIR / f'littlefs-{version}.bin')
+        copy(firmware, directory / f'firmware-{version}.bin')
+        copy(littlefs, directory / f'littlefs-{version}.bin')
 
-    copy(shared[0], WEBFLASH_DIR / 'bootloader.bin')
-    copy(shared[1], WEBFLASH_DIR / 'partitions.bin')
-    copy(find_boot_app0(), WEBFLASH_DIR / 'boot_app0.bin')
+    copy(shared[0], directory / 'bootloader.bin')
+    copy(shared[1], directory / 'partitions.bin')
+    copy(find_boot_app0(), directory / 'boot_app0.bin')
     return layouts
 
 
-def write_manifests(layouts):
+def write_manifests(layouts, directory, bluetooth):
     print_header("Generating Manifests From partitions.bin")
     for version, layout in layouts.items():
-        path = WEBFLASH_DIR / f'manifest-{version}.json'
+        path = directory / f'manifest-{version}.json'
         existing = json.loads(path.read_text()) if path.is_file() else None
         manifest = build_manifest(version, layout, existing)
+        if bluetooth:
+            manifest['name'] = f'Project Voyager v{version} - Bluetooth for Android'
+            manifest.pop('new_install_improv_wait_time', None)
         path.write_text(json.dumps(manifest, indent=2) + '\n')
         offsets = ', '.join(f"{p['path']}@0x{p['offset']:X}"
                             for p in manifest['builds'][0]['parts'])
         print_success(f"{path.name}: {offsets}")
 
 
-def verify_files():
+def verify_files(directory, environments):
     print_header("Verifying WebFlash Files")
     required = ['bootloader.bin', 'partitions.bin', 'boot_app0.bin']
-    for version in ENVIRONMENTS:
+    for version in environments:
         required += [f'firmware-{version}.bin', f'littlefs-{version}.bin',
                      f'manifest-{version}.json']
-    missing = [name for name in required if not (WEBFLASH_DIR / name).is_file()]
+    missing = [name for name in required if not (directory / name).is_file()]
     for name in required:
         if name in missing:
             print_error(f"{name:25} MISSING")
         else:
-            print_success(f"{name:25} {(WEBFLASH_DIR / name).stat().st_size / 1024:>10.1f} KiB")
+            print_success(f"{name:25} {(directory / name).stat().st_size / 1024:>10.1f} KiB")
     if missing:
         raise BuildError(f"missing from webflash/: {', '.join(missing)}")
 
 
-def check_webflash():
+def check_webflash(directory=WEBFLASH_DIR, environments=ENVIRONMENTS):
     """Read-only: verify the committed webflash/ against its own partitions.bin.
 
     Every manifest must list exactly the parts build_manifest() would generate,
     at the offsets the partition table gives, and every image must exist and fit
     its partition. Nothing is built or written.
     """
-    print_header("Checking webflash/ (read-only)")
-    partitions = require(WEBFLASH_DIR / 'partitions.bin')
+    print_header(f"Checking {directory.name}/ (read-only)")
+    partitions = require(directory / 'partitions.bin')
     layout = flash_layout(partitions)
     for kind in ('otadata', 'app', 'fs'):
         p = layout[kind]
         print_success(f"{kind:8} '{p['label']}' @ 0x{p['offset']:X}, {p['size']} B")
     errors = []
-    for version in ENVIRONMENTS:
-        path = require(WEBFLASH_DIR / f'manifest-{version}.json')
+    for version in environments:
+        path = require(directory / f'manifest-{version}.json')
         try:
             manifest = json.loads(path.read_text())
             parts = manifest['builds'][0]['parts']
@@ -340,7 +345,7 @@ def check_webflash():
         limits = {f'firmware-{version}.bin': layout['app'],
                   f'littlefs-{version}.bin': layout['fs']}
         for name, _ in got:
-            binary = WEBFLASH_DIR / name
+            binary = directory / name
             if not binary.is_file():
                 errors.append(f"{path.name}: missing {name}")
             elif name in limits and binary.stat().st_size > limits[name]['size']:
@@ -361,11 +366,15 @@ def main(argv=None):
     parser.add_argument('--check', action='store_true',
                         help="read-only: verify webflash/ manifests against its "
                              "partitions.bin and image sizes; build nothing")
+    parser.add_argument('--bluetooth', action='store_true',
+                        help='build Android companion images in webflash/bt/')
     args = parser.parse_args(argv)
+    environments = BT_ENVIRONMENTS if args.bluetooth else ENVIRONMENTS
+    directory = WEBFLASH_DIR / 'bt' if args.bluetooth else WEBFLASH_DIR
 
     if args.check:
         try:
-            check_webflash()
+            check_webflash(directory, environments)
         except BuildError as exc:
             print_error(str(exc))
             return 1
@@ -383,18 +392,19 @@ def main(argv=None):
         if clean:
             clean_build_directory()
 
-        for version, env_name in ENVIRONMENTS.items():
+        for version, env_name in environments.items():
             build_version(pio, version, env_name)
 
-        layouts = package()
-        write_manifests(layouts)
-        verify_files()
+        layouts = package(directory, environments)
+        write_manifests(layouts, directory, args.bluetooth)
+        verify_files(directory, environments)
+        check_webflash(directory, environments)
     except BuildError as exc:
         print_error(str(exc))
         return 1
 
     print_header("Build Complete")
-    print(f"Binaries and manifests are in {WEBFLASH_DIR}\n")
+    print(f"Binaries and manifests are in {directory}\n")
     return 0
 
 

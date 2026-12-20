@@ -8,6 +8,7 @@ on:
     branches: [main]
     paths:
       - index.html
+      - scripts/build_webflash.py
       - webflash/**
       - tools/voyager-link/**
       - .github/workflows/pages.yml
@@ -35,7 +36,10 @@ jobs:
       # gives (bootloader 0x1000, table 0x8000, otadata, app0, LittleFS) and fits its
       # partition. Stops a stale or hand-edited manifest from bricking installs.
       - name: Check manifests against partition table
-        run: python3 scripts/build_webflash.py --check
+        run: |
+          python3 scripts/build_webflash.py --check
+          python3 scripts/build_webflash.py --bluetooth --check
+          unzip -tq webflash/Voyager-1.8.apk
 
       # Voyager Link (tools/voyager-link): the Windows tray helper the device's File
       # Transfer page needs. Built here from source, so no 8 MB binary lives in git;
@@ -63,9 +67,11 @@ jobs:
 
       - name: Stage site
         run: |
-          mkdir -p _site/webflash
+          mkdir -p _site/webflash/bt
           cp index.html _site/
           cp webflash/*.json webflash/*.bin _site/webflash/
+          cp webflash/bt/*.json webflash/bt/*.bin _site/webflash/bt/
+          cp webflash/Voyager-1.8.apk _site/webflash/
           cp tools/voyager-link/voyager-link.exe _site/webflash/
           touch _site/.nojekyll
 

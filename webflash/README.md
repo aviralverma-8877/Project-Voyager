@@ -2,6 +2,22 @@
 
 This directory contains pre-built firmware binaries for flashing ESP32 devices via the [ESP Web Tools](https://esphome.github.io/esp-web-tools/) web-based flasher.
 
+## Android Bluetooth flasher
+
+Select the hardware revision and **Bluetooth** firmware in the
+[web flasher](https://aviralverma-8877.github.io/Project-Voyager/).
+Use a full install and back up settings before switching layouts.
+The Android download also works in browsers without Web Serial.
+
+Build the two companion images with `python scripts/build_webflash.py --bluetooth --yes`.
+Run `python scripts/build_webflash.py --bluetooth --check` to validate
+the separate partition table, manifests and images in `webflash/bt/`.
+Wi-Fi files remain at the top level. Build the APK using
+[the Android instructions](../android/README.md), then copy the signed
+APK to a versioned filename in this directory. Keep the filename in
+`index.html` and `.github/workflows/pages.yml` in sync. Retain the same
+signing key across upgrades. Never commit the keystore.
+
 ## Quick Start
 
 ### Option 1: Use the Build Scripts (Recommended)

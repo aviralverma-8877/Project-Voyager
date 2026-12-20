@@ -135,7 +135,24 @@
             letter-spacing: 2px;
         }
 
+        .app-card {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            padding: 20px;
+            border: 1px solid #00ccff80;
+            border-radius: 14px;
+            background: #00ccff0d;
+            color: #e5faff;
+            line-height: 1.5;
+        }
+        .app-card h2 { color: #00ccff; font-size: 1.15em; }
+        .app-card p { font-size: .9em; margin-top: 5px; }
+        .app-card .download-button { text-align: center; flex-shrink: 0; padding: 12px 16px; }
+        .app-card svg { flex-shrink: 0; }
+        #btInfo { margin-top: 15px; }
         select {
+            max-width: 100%;
             background: rgba(0, 255, 136, 0.1);
             color: #00ff88;
             border: 2px solid #00ff88;
@@ -260,6 +277,7 @@
                 font-size: 1.8em;
             }
 
+            .app-card { flex-direction: column; text-align: center; }
             .version-selector {
                 flex-direction: column;
                 gap: 15px;
@@ -287,13 +305,13 @@
         <div class="corner-decoration corner-br"></div>
 
         <h1>Project Voyager</h1>
-        <div class="subtitle">Web Flasher Interface v2.0</div>
+        <div class="subtitle">ESP32 Web Flasher</div>
 
         <hr>
 
         <div id="main" style="display: none">
             <div class="version-selector">
-                <label>Hardware Version:</label>
+                <label for="versionSelect">Hardware version</label>
                 <select id="versionSelect" onchange="update_manifest()">
                     <option value="1" selected>Version 1</option>
                     <option value="2">Version 2</option>
@@ -301,7 +319,15 @@
             </div>
 
             <div class="version-selector" style="margin-top: 15px;">
-                <label>Flash Mode:</label>
+                <label for="firmwareType">Firmware</label>
+                <select id="firmwareType" onchange="update_manifest()">
+                    <option value="wifi" selected>Wi-Fi &middot; Web interface</option>
+                    <option value="bt">Bluetooth &middot; Android</option>
+                </select>
+            </div>
+
+            <div class="version-selector" style="margin-top: 15px;">
+                <label for="flashMode">Flash mode</label>
                 <select id="flashMode" onchange="update_manifest()">
                     <option value="full" selected>Full (Firmware + Filesystem)</option>
                     <option value="firmware">Firmware Only (faster)</option>
@@ -309,6 +335,13 @@
                 </select>
             </div>
 
+            <div id="btInfo" class="note" hidden>
+                <strong>Bluetooth requires a full install.</strong> Back up your settings before
+                switching firmware. Choose erase during setup to clear the old partition layout.
+                This removes saved settings and pairings. The radio defaults to 510 MHz.
+                After flashing, pair <strong>Voyager_XXXX</strong> in Android Bluetooth settings,
+                then tap <strong>Connect</strong> in the <a href="#android" style="color:inherit">Voyager app</a>.
+            </div>
             <div class="flash-button-container">
                 <script type="module" src="https://unpkg.com/esp-web-tools@10.4.0/dist/web/install-button.js?module"></script>
                 <esp-web-install-button id="installButton" manifest="webflash/manifest-1.json"></esp-web-install-button>
@@ -316,17 +349,18 @@
 
             <div class="note">
                 <strong>Important:</strong> Keep this tab in the foreground during flashing. Full flash takes 2-4 minutes.
-                If you get a timeout, try "Firmware Only" first, then "Filesystem Only" separately.
+                <span class="wifi-only">When returning from Bluetooth, use a full install and erase the device.
+                Use partial updates only on an existing Wi-Fi installation.</span>
             </div>
 
-            <div class="note">
+            <div class="note wifi-only">
                 <strong>WiFi setup:</strong> when flashing finishes, choose <em>Connect to Wi-Fi</em> in the
                 dialog, pick your network and enter its password. The board joins it and the dialog
                 shows a <em>Visit device</em> link. For an already-flashed board, click the button above,
                 connect, and choose <em>Change Wi-Fi</em>.
             </div>
 
-            <div class="note">
+            <div class="note wifi-only">
                 <strong>Re-scan WiFi:</strong> the network list refreshes by itself every few seconds while
                 the <em>Configure Wi-Fi</em> form is open, so if your network is missing just wait a moment
                 for the board to scan again. To force a fresh scan, choose <em>Back</em> and then
@@ -337,11 +371,28 @@
 
         <div id="notSupported" class="not-supported" style="display: none">
             Your browser does not support the Web Serial API.<br>
-            Please use Google Chrome, Microsoft Edge, or Opera.
+            Flash over USB using desktop Chrome or Edge. The app download below works without Web Serial.
         </div>
 
         <hr>
 
+        <section id="android" class="app-card" aria-labelledby="appTitle">
+            <svg width="58" height="58" viewBox="18 18 72 72" aria-hidden="true">
+                <circle cx="54" cy="54" r="36" fill="#103052"/>
+                <path d="M39 35 Q54 22 69 35 M46 42 Q54 35 62 42" fill="none" stroke="#65efff" stroke-width="4.5" stroke-linecap="round"/>
+                <circle cx="54" cy="49.5" r="3.5" fill="#e5faff"/>
+                <path d="M26 43 L42 48 54 64 54 81Z" fill="#00ff99"/>
+                <path d="M82 43 L66 48 54 64 54 81Z" fill="#00ccff"/>
+            </svg>
+            <div>
+                <h2 id="appTitle">Voyager for Android</h2>
+                <p>v1.8 &middot; Android 8+ &middot; Bluetooth firmware</p>
+                <p>Pair two radios for private chats, file sharing and voice notes. Install the app on each phone.</p>
+            </div>
+            <a class="download-button" href="webflash/Voyager-1.8.apk" download>Download APK</a>
+        </section>
+
+        <hr>
         <div class="version-selector">
             <label>Voyager Link (Windows):</label>
         </div>
@@ -365,13 +416,19 @@
 
         function update_manifest() {
             const version = document.getElementById('versionSelect').value;
-            const mode = document.getElementById('flashMode').value;
-            let manifest = "webflash/manifest-" + version;
-            if (mode === "firmware") manifest += "-firmware";
-            else if (mode === "filesystem") manifest += "-filesystem";
-            manifest += ".json";
-            installButton.setAttribute("manifest", manifest);
+            const bluetooth = document.getElementById("firmwareType").value === "bt";
+            const mode = document.getElementById("flashMode");
+            if (bluetooth) mode.value = "full";
+            mode.disabled = bluetooth;
+            document.getElementById("btInfo").hidden = !bluetooth;
+            document.querySelectorAll(".wifi-only").forEach(el => el.hidden = bluetooth);
+            const folder = bluetooth ? "webflash/bt" : "webflash";
+            const suffix = bluetooth || mode.value === "full" ? "" : "-" + mode.value;
+            installButton.setAttribute("manifest", folder + "/manifest-" + version + suffix + ".json");
         }
+
+        update_manifest();
+        window.addEventListener("pageshow", update_manifest);
 
         // Flashing needs Web Serial (desktop Chrome, Edge or Opera).
         const supported = "serial" in navigator;
