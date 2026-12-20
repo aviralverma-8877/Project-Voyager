@@ -8,6 +8,13 @@ public class TransferTest implements Transfer.Host {
     final File dir = Files.createTempDirectory("voyager").toFile();
     Transfer engine = new Transfer(this,dir);
     final Queue<String> sent = new ArrayDeque<>();
+    boolean active, delayAnswer;
+    int starts;
+    public void active(boolean running) {
+        assert active != running : "Duplicate foreground transition";
+        active = running;
+        if (running) starts++;
+    }
     boolean accept = true;
     PrivateChat secret;
     void usePrivate(PrivateChat chat) {
@@ -30,7 +37,8 @@ public class TransferTest implements Transfer.Host {
     }
     public void offer(String id,String name,int size) {
         assert !name.contains("/");
-        engine.answer(id,accept,now);
+        assert !active;
+        if (!delayAnswer) engine.answer(id,accept,now);
     }
     public void status(String text) { status=text; }
     public void ready(File file,String name) {
@@ -69,6 +77,8 @@ public class TransferTest implements Transfer.Host {
             sender.deliver(receiver);
             receiver.deliver(sender);
         }
+        assert !sender.active && !receiver.active;
+        assert sender.starts == 1 && receiver.starts == 1;
         assert "test-tone.wav".equals(receiver.savedName);
         assert Arrays.equals(wav.toByteArray(),receiver.saved);
         System.out.println((encrypted ? "Private" : "Public") + " audio round trip passed");
@@ -128,6 +138,17 @@ public class TransferTest implements Transfer.Host {
     }
 
     public static void main(String[] args) throws Exception {
+        TransferTest sender = new TransferTest(), receiver = new TransferTest();
+        receiver.delayAnswer = true;
+        sender.engine.send("delayed.bin",new byte[2048],0);
+        assert sender.active;
+        sender.deliver(receiver);
+        assert !receiver.active && receiver.engine.busy();
+        receiver.engine.tick(121000);
+        assert !receiver.active && receiver.starts == 0 && !receiver.engine.busy();
+        sender.engine.pause("disconnect");
+        assert !sender.active;
+        System.out.println("Foreground lifecycle for pending offers and disconnect passed");
         audioRoundTrip(false);
         audioRoundTrip(true);
         privateFiles();
@@ -167,6 +188,7 @@ public class TransferTest implements Transfer.Host {
                 }
                 b.deliver(a);
             }
+            assert !a.active && !b.active;
             assert Arrays.equals(b.saved,data);
             assert a.status.startsWith("Peer verified");
         }
@@ -197,6 +219,7 @@ public class TransferTest implements Transfer.Host {
         a.engine.send("x",new byte[32],0);
         for (int i=0; i<7; i++) a.retry();
         assert !a.engine.busy() && a.status.contains("paused");
+        assert !a.active && !b.active;
         System.out.println("Transfer tests passed");
     }
 }

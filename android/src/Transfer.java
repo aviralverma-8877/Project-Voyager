@@ -12,6 +12,7 @@ final class Transfer {
         void write(String frame);
         void offer(String id, String name, int size);
         void status(String text);
+        void active(boolean running);
         void ready(File file, String name);
         default void verified(String name) {}
     }
@@ -59,6 +60,7 @@ final class Transfer {
         size = bytes.length;
         offset = start = 0;
         since = now;
+        host.active(true);
         host.status("Waiting for acceptance: " + name);
         transmit("O:"+id+":"+size+":"+encode(digest().digest(bytes))+":"+encode(name.getBytes(UTF_8)), now);
     }
@@ -91,6 +93,7 @@ final class Transfer {
 
     void pause(String reason) {
         if (!busy()) return;
+        if (!waiting) host.active(false);
         id = peer = last = null;
         partial = null;
         source = null;
@@ -109,6 +112,7 @@ final class Transfer {
         if (!waiting || !session.equals(id)) return;
         if (!accept) { cancel(); return; }
         waiting = false;
+        host.active(true);
         peer = token();
         partial = new File(dir, (secret == null ? "" : secret.group + "-") + hash + ".part");
         offset = (int)partial.length();

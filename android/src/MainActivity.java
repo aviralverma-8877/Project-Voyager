@@ -570,6 +570,7 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == Sharing.NOTIFICATIONS) return; // Optional. Transfers work without notification access.
         if (code == CAMERA_PERMISSION) {
             if (results.length > 0 && results[0] == 0) startPairing(false);
             else note("Camera permission is needed to scan. You can still show a QR code.");

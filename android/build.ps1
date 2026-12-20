@@ -27,7 +27,7 @@ try {
     }
     New-Item -ItemType Directory -Force build/generated | Out-Null
     Invoke-BuildTool "$Tools\aapt.exe" package -f -A assets -S res -M AndroidManifest.xml -I $jar -F build/app.apk -J build/generated -m
-    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -classpath $zxing -d build/classes src/PairDialog.java src/PairQr.java src/Pairing.java src/PairCamera.java src/MainActivity.java src/Transfer.java src/Sharing.java src/VoyagerTheme.java src/ChatBook.java src/PrivateChat.java src/VoiceNotes.java build/generated/org/voyager/radio/R.java
+    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -classpath $zxing -d build/classes src/PairDialog.java src/PairQr.java src/Pairing.java src/PairCamera.java src/MainActivity.java src/Transfer.java src/TransferService.java src/Sharing.java src/VoyagerTheme.java src/ChatBook.java src/PrivateChat.java src/VoiceNotes.java build/generated/org/voyager/radio/R.java
     Invoke-BuildTool "$jdk\jar.exe" cf build/classes.jar -C build/classes .
     Invoke-BuildTool "$Tools\d8.bat" --lib $jar --min-api 26 --output build build/classes.jar $zxing
     Invoke-BuildTool "$jdk\jar.exe" uf build/app.apk -C build classes.dex

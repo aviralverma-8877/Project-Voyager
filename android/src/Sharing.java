@@ -25,6 +25,7 @@ final class Sharing implements Transfer.Host {
     private File saving;
     private String savingName;
     private AlertDialog prompt;
+    static final int NOTIFICATIONS = 45;
     private static final int FILE = 41, PHOTO = 42, SAVE = 43, AUDIO = 44;
 
     Sharing(MainActivity app, TextView progress) {
@@ -94,6 +95,15 @@ final class Sharing implements Transfer.Host {
         transfer.receive(frame,now());
     }
     @Override public void write(String frame) { app.fileFrame(frame); }
+    @Override public void active(boolean running) {
+        TransferService.setActive(app,running);
+        if (running && Build.VERSION.SDK_INT >= 33 &&
+                app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0 &&
+                !app.getPreferences(0).getBoolean("askedTransferNotifications",false)) {
+            app.getPreferences(0).edit().putBoolean("askedTransferNotifications",true).apply();
+            app.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFICATIONS);
+        }
+    }
     @Override public void status(String text) {
         progress.setVisibility(android.view.View.VISIBLE);
         progress.setText(audience == null ? text : audience.title() + " / " + text);

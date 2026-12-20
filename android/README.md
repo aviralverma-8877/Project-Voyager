@@ -36,8 +36,8 @@ grant Nearby devices access if prompted and select the paired node.
 
 ## Use two or more phones
 
-Install version 1.8 on each phone and update each Voyager to the matching
-Bluetooth build. Keep the app open during transfers. Pair each phone with
+Install version 1.9 on each phone and update each Voyager to the matching
+Bluetooth build. Pair each phone with
 its own board. All nodes must use matching radio settings.
 
 - **Chats** lists General and joined groups with previews and unread counts.
@@ -90,10 +90,23 @@ application access control. General and ordinary groups are public. Nearby
 radios can read their messages, files and coordinates. Private chats encrypt text, files and audio.
 Sender identities are unverified. Use in a trusted setting.
 
+## Screen-off transfers
+
+Install 1.9 on both phones. Start sending and accept the offer while the
+phones are unlocked. Once accepted, either screen can turn off. Voyager
+uses a connected-device foreground service and a partial CPU wake lock
+for the active transfer. The notification contains no filename or chat
+name. On Android 13 and later, notification access is optional.
+
+Keep Bluetooth connected and leave Voyager in the task list. Closing
+the app, force-stopping it or disconnecting a radio interrupts the
+transfer. Reoffer the same file to resume. QR pairing and recording a
+new voice note still require Voyager on screen.
+
 ## Private chats
 
 1. Connect each phone to its own Voyager. Use matching radio settings.
-   Use version 1.8 on both phones. Existing companion firmware works unchanged.
+   Use version 1.9 on both phones. Existing companion firmware works unchanged.
 2. On one phone tap **+** and **Start private chat**. Show the QR code
    only to your intended partner. The screen expires after two minutes.
 3. On the other phone tap **+** and **Scan private QR**. Allow camera
@@ -128,8 +141,7 @@ Use Voyager 1.7 or later on both phones. In a private chat, tap the **paperclip*
 and choose **Send file**, **Send audio file** or **Record voice note**.
 The microphone also starts recording with an empty composer. Review the
 clip before offering it. The receiver sees the chat title, filename and size
-and can accept or decline. Only one transfer runs per phone. Keep both apps
-open. Files can be up to 4 MiB, but short clips and small files work best.
+and can accept or decline. Only one transfer runs per phone. Files can be up to 4 MiB, but short clips and small files work best.
 If interrupted, offer the same file again in the same chat to resume.
 
 After verification the sender sees **Peer verified**. The receiver can
@@ -164,6 +176,12 @@ java -ea -cp "android/build/test;$qr" org.voyager.radio.PairingTest
 java -ea -cp android/build/test org.voyager.radio.ChatBookTest
 java -ea -cp android/build/test org.voyager.radio.TransferTest
 ```
+
+For a screen-off check, transfer a file that takes at least three minutes.
+After accepting the offer, lock both phones. Verify the received bytes
+and peer receipt after unlocking. Repeat with a private audio file.
+Check that completing, cancelling and disconnecting clear the active
+service and the Voyager:LoRaTransfer wake lock.
 
 For a hardware check, exchange general chat in both directions, then check
 matching and different groups. Confirm location sharing asks before sending
