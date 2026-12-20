@@ -665,4 +665,4 @@ Made with ❤️ for the IoT and maker community
 
 ## Bluetooth edition
 
-See [Android companion and Bluetooth firmware](android/README.md) for builds, pairing and LoRa chat.
+See [Android companion and Bluetooth firmware](android/README.md) for builds, pairing, group chat, location sharing and file transfers.

@@ -220,34 +220,48 @@ void companion_send(String line)
     SerialBT.write((const uint8_t*)line.c_str(), line.length());
 }
 
-static void accept_chat(const char* line)
+static void accept_request(const char* line)
 {
     JsonDocument request;
-    if (deserializeJson(request, line) || !request["id"].is<uint32_t>() ||
-        !request["id"].as<uint32_t>() || !request["text"].is<const char*>() ||
-        !request["text"].as<const char*>()[0]) {
-        companion_send(R"({"error":"Invalid chat request"})");
+    if (deserializeJson(request, line)) {
+        companion_send(R"({"error":"Invalid request"})");
         return;
     }
     JsonDocument inner, envelope;
-    inner["pack_type"] = "msg";
-    inner["data"] = request["text"];
     String body;
-    serializeJson(inner, body);
-    envelope["data"] = body;
-    envelope["mac"] = WiFi.macAddress();
-    envelope["name"] = get_username();
+    const bool file = request["file"].is<const char*>();
+    const bool sos = request["sos"] | false;
+    const char* group = request["group"] | "";
+    if (file) {
+        // File frames have end-to-end acknowledgments between phones.
+        envelope["file"] = request["file"];
+    } else {
+        if (!request["id"].is<uint32_t>() || !request["id"].as<uint32_t>() ||
+            (!sos && (!request["text"].is<const char*>() || !request["text"].as<const char*>()[0])) ||
+            strlen(group) > 16) {
+            companion_send(R"({"error":"Invalid chat request"})");
+            return;
+        }
+        inner["pack_type"] = sos ? "action" : "msg";
+        inner["data"] = sos ? "sos" : request["text"].as<const char*>();
+        if (*group && !sos) inner["group"] = group;
+        serializeJson(inner, body);
+        envelope["data"] = body;
+        envelope["mac"] = WiFi.macAddress();
+        envelope["name"] = get_username();
+    }
     if (measureJson(envelope) > LORA_MAX_PAYLOAD) {
         companion_send(R"({"error":"Message too long for LoRa. Shorten it and retry."})");
         return;
     }
     QueueParam* packet = new (std::nothrow) QueueParam();
     if (packet) {
-        packet->id = request["id"].as<uint32_t>();
+        packet->id = file ? 0 : request["id"].as<uint32_t>();
+        packet->no_ack = file || (*group && !sos);
         packet->type = LORA_MSG;
         serializeJson(envelope, packet->message);
         if (!inner.overflowed() && !envelope.overflowed() &&
-            body.length() == measureJson(inner) && packet->message.length() == measureJson(envelope) &&
+            (file || body.length() == measureJson(inner)) && packet->message.length() == measureJson(envelope) &&
             xQueueSend(send_packets, &packet, 0) == pdTRUE) return;
         delete packet;
     }
@@ -269,7 +283,7 @@ void companion_task(void*)
             if (c == '\n') {
                 if (used < sizeof(line)) {
                     line[used] = 0;
-                    accept_chat(line);
+                    accept_request(line);
                 } else {
                     companion_send(R"({"error":"Request too long"})");
                 }

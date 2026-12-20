@@ -17,7 +17,7 @@ try {
     if (!(Test-Path $key)) {
         Invoke-BuildTool "$jdk\keytool.exe" -genkeypair -keystore $key -alias androiddebugkey -storepass android -keypass android -keyalg RSA -validity 10000 -dname "CN=Android Debug"
     }
-    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -d build/classes src/MainActivity.java
+    Invoke-BuildTool "$jdk\javac.exe" -encoding UTF-8 -source 8 -target 8 -bootclasspath "$jar;$Tools\core-lambda-stubs.jar" -d build/classes src/MainActivity.java src/Transfer.java src/Sharing.java
     Invoke-BuildTool "$jdk\jar.exe" cf build/classes.jar -C build/classes .
     Invoke-BuildTool "$Tools\d8.bat" --lib $jar --min-api 26 --output build build/classes.jar
     Invoke-BuildTool "$Tools\aapt.exe" package -f -M AndroidManifest.xml -I $jar -F build/app.apk

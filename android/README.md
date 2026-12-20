@@ -1,7 +1,7 @@
-# Voyager Bluetooth chat
+# Voyager Bluetooth companion
 
 Use an original ESP32 with Bluetooth Classic and 4 MB flash. Choose the v1 or v2
-pin map for your hardware. These dedicated builds run chat, OLED and buttons.
+pin map for your hardware. These dedicated builds run chat, file transfer, OLED and buttons.
 They skip Wi-Fi, web configuration, OTA, sensors and serial transfers. Existing
 Wi-Fi targets remain available.
 
@@ -31,22 +31,69 @@ The script signs android/build/Voyager.apk with the local Android debug key.
 Install it on the phone, pair Voyager_XXXX in Bluetooth settings, tap Connect,
 grant Nearby devices access if prompted and select the paired node.
 
-## Check the link
+## Use two or more phones
 
-Send a short message to a second Voyager on matching radio settings.
-Confirm the second node displays the text, the phone reports a peer ACK,
-and a reply appears on the phone. Switch off the peer and check the no-ACK
-result after retries. Disconnect and reconnect the phone to check recovery.
-The app keeps a temporary history while open. A peer ACK confirms radio
-reception only. The ESP32 SPP server has no application access control and
-automatically accepts pairing. Use in a trusted setting. LoRa chat is plaintext.
+Install version 1.1 on each phone and update each Voyager to the matching
+Bluetooth build. Keep the app open during transfers. Pair each phone with
+its own board. All nodes must use matching radio settings.
+
+- **General chat** displays ungrouped messages. A peer acknowledgment means
+  a radio received the packet. It does not confirm that a person read it.
+- **Choose group** under **Share, groups & SOS** joins a case-sensitive
+  channel of up to 16 letters, digits, underscores or hyphens. Enter the same
+  name on each phone. Clear it to return to General. Named groups broadcast
+  once without acknowledgments. History is temporary and includes previously
+  displayed channels.
+- **Share location** requests a fresh fix and shows coordinates for confirmation.
+  Enable precise location for offline GPS. The approximate alternative needs
+  a network location provider. Tap received coordinates to open a map app.
+  Map tiles may require connectivity or a previous download.
+- **Broadcast SOS** sends a Voyager SOS to all groups after confirmation.
+  It does not share location or contact emergency services.
+- **Send file** accepts files up to 4 MiB. **Compress and send photo** makes
+  a reduced JPEG copy before sending. Choose Send after reviewing the size.
+  Nearby companion phones see an offer regardless of group. Use one receiver
+  per transfer. Have only the intended phone respond, since an early decline
+  can cancel the offer. Accept only files you expect.
+- Progress shows bytes per second and estimated time remaining. Use
+  **Cancel transfer** to stop. After interruption, reoffer the identical
+  file and accept it again. The receiver resumes from its cached partial
+  copy if Android has retained it. Keep files small because LoRa is slow.
+- The receiving phone checks SHA-256 before saving. Android 10+ saves to
+  Downloads. Android 8 and 9 prompt for a destination. A verification receipt
+  confirms the bytes arrived. Check the receiver for final save status.
+
+**Privacy:** The ESP32 SPP server automatically accepts pairing and has no
+application access control. LoRa traffic is plaintext. Group names filter
+the app display only. Nearby radios can read files, coordinates and messages.
+Sender identities are unverified. Use in a trusted setting.
+
+## Verify
+
+Run the transport tests from the repository root with a JDK on PATH.
+
+```powershell
+javac -d android/build/test android/src/Transfer.java android/test/TransferTest.java
+java -ea -cp android/build/test org.voyager.radio.TransferTest
+```
+
+For a hardware check, exchange general chat in both directions, then check
+matching and different groups. Confirm location sharing asks before sending
+and SOS appears across groups. Decline one file, then accept another, drop
+the Bluetooth connection midway, reconnect and reoffer it. Check the saved
+file against the original. Repeat with a compressed photo.
 
 ## Protocol
 
-The phone opens the standard RFCOMM SPP UUID and sends one UTF-8 JSON line
-at a time, for example `{"id":42,"text":"Hello"}`. Use a positive integer ID.
-The board limits input to 480 bytes before LF and the encoded Voyager envelope
-to 251 bytes. It generates the sender identity and accepts text only.
-Replies use the existing tx_started, tx_result and lora_rx WebSocket event
-formats, one JSON object per line. An error object contains an error string.
-The app displays chat and incoming SOS messages.
+SPP carries newline-delimited UTF-8 JSON. The board limits each line to
+480 bytes before LF and each encoded radio payload to 251 bytes. Chat uses
+`{"id":42,"text":"Hello"}` with an optional group. SOS uses
+`{"id":43,"sos":true}`. The firmware supplies the sender identity and
+returns tx_started, tx_result and lora_rx events. The noack flag on
+tx_result indicates local broadcast status.
+
+File packets use `{"file":"..."}` over SPP and on air, without radio ACKs.
+Transfer.java implements phone-to-phone acknowledgments. O offers a session,
+size, SHA-256 and name. A requests the next byte offset and identifies the
+receiver. D carries up to 144 binary bytes encoded as URL-safe Base64.
+F confirms verification and X cancels. The sender retries up to six times.
