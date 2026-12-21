@@ -98,7 +98,7 @@ final class Sharing implements Transfer.Host {
     @Override public void active(boolean running) {
         TransferService.setActive(app,running);
         if (running && Build.VERSION.SDK_INT >= 33 &&
-                app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != 0 &&
+                app.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED &&
                 !app.getPreferences(0).getBoolean("askedTransferNotifications",false)) {
             app.getPreferences(0).edit().putBoolean("askedTransferNotifications",true).apply();
             app.requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},NOTIFICATIONS);
@@ -144,6 +144,9 @@ final class Sharing implements Transfer.Host {
                     () -> app.transmit("SOS",true));
             });
         }
+        labels.add("Live location"); actions.add(() -> { if (app.inChat()) app.live.show(app.currentRoom()); });
+        labels.add(CarMessages.phone() == app ? "Disable Android Auto" : "Enable Android Auto");
+        actions.add(app::toggleCar);
         AlertDialog sheet = new AlertDialog.Builder(app).setTitle(app.isPrivate() ? "Encrypted attachments" : "Share & SOS")
             .setItems(labels.toArray(new String[0]),(d,i) -> actions.get(i).run()).create();
         sheet.getWindow().setGravity(android.view.Gravity.BOTTOM);
@@ -176,6 +179,13 @@ final class Sharing implements Transfer.Host {
         if (!canSend()) return;
         select(room);
         transfer.send(name,bytes,now());
+    }
+
+    boolean offerVoice(ChatBook.Room target, byte[] clip) {
+        if (!target.canSendVoice() || transfer.busy()) return false;
+        select(target.secret == null ? null : target);
+        transfer.send("voice-" + System.currentTimeMillis() + ".amr",clip,now());
+        return true;
     }
 
     void photo() { pick(PHOTO,"image/*"); }
@@ -231,12 +241,12 @@ final class Sharing implements Transfer.Host {
     void location() {
         String fine = "android.permission.ACCESS_FINE_LOCATION";
         String coarse = "android.permission.ACCESS_COARSE_LOCATION";
-        if (app.checkSelfPermission(coarse) != 0) {
+        if (app.checkSelfPermission(coarse) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             app.requestPermissions(new String[]{fine,coarse},2);
             return;
         }
         stopLocation();
-        String provider = app.checkSelfPermission(fine)==0 && locations.isProviderEnabled("gps") ? "gps" : "network";
+        String provider = app.checkSelfPermission(fine) == android.content.pm.PackageManager.PERMISSION_GRANTED && locations.isProviderEnabled("gps") ? "gps" : "network";
         if (!locations.isProviderEnabled(provider)) {
             app.note("Enable GPS and precise location for offline sharing.");
             return;
@@ -355,7 +365,7 @@ final class Sharing implements Transfer.Host {
         new Thread(() -> {
             Uri uri = destination;
             try {
-                if (downloads) {
+                if (downloads && Build.VERSION.SDK_INT >= 29) {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);
                     values.put(MediaStore.MediaColumns.MIME_TYPE,mime == null ? "application/octet-stream" : mime);
@@ -368,7 +378,7 @@ final class Sharing implements Transfer.Host {
                     byte[] buf = new byte[8192];
                     for (int n; (n=in.read(buf)) != -1;) out.write(buf,0,n);
                 }
-                if (downloads) {
+                if (downloads && Build.VERSION.SDK_INT >= 29) {
                     ContentValues values = new ContentValues();
                     values.put(MediaStore.MediaColumns.IS_PENDING,0);
                     if (resolver.update(uri,values,null,null)==0) throw new IOException();

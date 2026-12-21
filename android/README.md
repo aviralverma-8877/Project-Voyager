@@ -24,19 +24,132 @@ pio run -e esp_lora_v1_bt -t upload
 pio run -e esp_lora_v1_bt -t uploadfs
 ```
 
-Build the Android 8+ app on Windows with JDK 17, Android SDK Platform 35
-and Build Tools 35.0.0. Set JAVA_HOME and ANDROID_HOME, then run
-`powershell -ExecutionPolicy Bypass -File android/build.ps1` from the repo root.
-The first build downloads ZXing Core 3.5.3 from Maven Central and checks
-its SHA-256 digest. The APK includes its Apache 2.0 license. Scanning runs
-offline. The script signs android/build/Voyager.apk with the local Android
-debug key.
+Build the Android 8+ app with JDK 17, Android SDK Platform 35 and Build
+Tools 35.0.0. Set JAVA_HOME and ANDROID_HOME. From `android/`, run
+`./gradlew assembleDebug` (Windows uses `gradlew.bat`). The APK is
+`build/outputs/apk/debug/Voyager-debug.apk`. The Windows helper
+`android/build.ps1` also copies it to `android/build/Voyager.apk`.
+Gradle downloads AndroidX and ZXing on the first build. QR scanning stays offline.
+
+Updates require the original signing key. To keep a differently signed install,
+build with `./gradlew -PsideBySide assembleDebug`. Install the resulting
+**Voyager Auto Test** APK alongside Voyager. It has separate preferences and
+private keys. Disconnect the original app before connecting the test app.
+
 Install it on the phone, pair Voyager_XXXX in Bluetooth settings, tap Connect,
 grant Nearby devices access if prompted and select the paired node.
 
+## Android Auto
+
+Voyager 1.11 includes a projected messaging experience for Android Auto hosts
+supporting Car App API 7 or newer. The phone owns the radio connection.
+No ESP32 changes are required.
+
+1. While parked, connect the phone app to the Bluetooth firmware. Open any
+   chat, tap the paperclip and select **Enable Android Auto**. Allow microphone
+   and notification access. All chats including private messages can now
+   appear in notifications and be read aloud. This continues even if you
+   unplug the car until you disable it in the same menu or disconnect the radio.
+2. Open Voyager on the car display. Select a recent conversation or incoming
+   notification and use Android Auto's reply control to dictate text. Speech
+   recognition depends on the host. Private text is limited to 63 UTF-8 bytes.
+3. For a new conversation, choose **New message or voice note**, select
+   a destination and confirm a quick text. To send audio, select **Record
+   voice note**, speak for up to 10 seconds, then **Stop** and **Send** or
+   **Discard**. The receiving phone must accept the offer. A radio ACK for
+   text or an offer for a file does not confirm the recipient read or heard it.
+4. General audio is public to all nearby radios. Private chats use encrypted
+   transfers. Named public groups support text only because public audio
+   packets cannot target a group. Closing the phone activity ends the link.
+
+Use the [Desktop Head Unit](https://developer.android.com/training/cars/testing/dhu)
+for development. For [testing in a real vehicle](https://developer.android.com/training/cars/testing),
+install from a trusted source such as Play Internal App Sharing. Sideloading
+with unknown sources enabled does not unlock the templated car UI. Google
+limits [templated messaging](https://developer.android.com/training/cars/communication/templated-messaging)
+to internal and closed testing tracks. Build a test bundle with
+`./gradlew bundleDebug` under `build/outputs/bundle/debug/`.
+
+## Live location over LoRa
+
+Use Voyager 1.11 on both phones. Connect each phone to its own Voyager
+Bluetooth board and join the same chat. Use a paired private chat for two
+cars. General and named public groups broadcast coordinates in plaintext
+to every radio in range. Group names only filter what the app displays.
+Each car controls its own sharing independently. Viewing does not transmit
+a location. Only one outgoing share can run on a phone at a time.
+
+### Select a GPS source
+
+- **Device GPS** uses the ATK-NEO-6M on the ESP32-LORA-USB-C schematic.
+  U25 pin 3 TX connects to U26 GPIO 16 RX2. U25 pin 2 RX connects to
+  GPIO 17 TX2. The schematic matches the **esp_lora_v2_bt** pin map.
+  The firmware reads checksummed NMEA RMC and GGA on UART2 at 9600 8N1.
+  Override `VOYAGER_GPS_BAUD` if your module is configured differently.
+  Allow time outdoors for a satellite fix. The firmware never starts
+  broadcasting on its own. No phone location permission is needed.
+- **Phone GPS** uses a fresh precise satellite fix from Android. Enable
+  location and grant precise access. This source can use the existing
+  Voyager Bluetooth attachment transport without a GPS firmware update.
+  There is no automatic fallback between sources.
+
+For a board already running the v2 Bluetooth partition layout, the app-only
+image `Voyager-v2-GPS-app.bin` goes at **0x10000**. The equivalent source
+command is `pio run -e esp_lora_v2_bt -t upload`. For a fresh v2 board or
+a layout change, the merged `Voyager-v2-GPS-full.bin` goes at **0x0**.
+The full image replaces pairing data, firmware and configuration, including
+radio settings. Back up settings first. The included radio configuration
+uses 510 MHz. Use matching settings on the two nodes.
+
+### Share or view
+
+On the phone, tap **paperclip → Live location → Share live**. Choose the
+source and 15 minutes, one hour or eight hours. Check the audience and
+confirm. The live banner opens a north-up view of the vehicles, distances,
+coordinates and update ages. **Open map** passes a selected point to an
+external maps app. The original **Share location** sends one fix.
+
+For Android Auto, enable the companion on the phone while parked. Choose
+**Enable + phone GPS** if you plan to use phone fixes from the car, or
+**Enable** for the board receiver. No coordinates are sent at this step.
+Open **Live location map**, select the chat, tap **Share** and choose
+the source and duration (15 or 60 minutes). Confirm on the car screen.
+With both cars sharing, the host map shows your car as the anchor and
+numbered peer markers. Four-character labels identify temporary sessions,
+not verified vehicle identities. Markers show last reported positions.
+Map detail depends on the Android Auto host. LoRa transport and the phone's
+relative view work without mobile data. The map uses Android Auto's
+[POI template](https://developer.android.com/training/cars/apps/poi)
+and requires host support and trusted installation.
+
+Use **Stop sharing** on the map, phone or ongoing notification. A share
+continues while locked and can consume extra battery. Radio disconnect,
+leaving the chat, closing the phone activity or expiry ends sharing.
+Disabling Voyager's Android Auto mode also stops car-initiated sharing.
+Leaving the map or unplugging projection alone does not stop the timer.
+
+The phone polls the board over local Bluetooth with `{"gps":true}` every
+five seconds during device sharing. A valid reply contains signed `lat`
+and `lon` in millionths of a degree. No fix returns `{"gps":false}`.
+The app sends at most one periodic update every 20 seconds using an
+unacknowledged `L:` attachment frame. Private rooms encrypt the update
+and stop signal. Keep phone clocks synchronized. Receivers discard delayed
+and out-of-order updates and expire missing peers after about 65 seconds
+even if a stop frame is lost. No location history is written to chat.
+Positions can lag or be lost. Use the view for coordination only.
+
+### Two-car check
+
+With both vehicles parked outdoors, select different GPS sources in a
+private room. Confirm both positions, age and distance on each display.
+Lock the phones for two minutes, then stop one share. Check that its marker
+clears. Repeat with a radio disconnect and wait for expiry. Verify that a
+third unpaired phone cannot display the private coordinates. Repeat with
+location denied and the board antenna indoors to check the waiting state.
+
 ## Use two or more phones
 
-Install version 1.9 on each phone and update each Voyager to the matching
+Install version 1.11 on each phone and update each Voyager to the matching
 Bluetooth build. Pair each phone with
 its own board. All nodes must use matching radio settings.
 
@@ -167,15 +280,17 @@ packet lengths remain visible. Recent duplicate filtering is in memory only.
 
 ## Verify
 
-Run the transport tests from the repository root with a JDK on PATH.
+Run `./gradlew hostTest lintDebug` in `android/` with JDK 17. The host
+tests cover chat, pairing, transfer, voice destinations and PCM conversion.
 
-```powershell
-$qr = "android/build/zxing-core-3.5.3.jar"
-javac -cp $qr -d android/build/test android/src/Transfer.java android/src/PrivateChat.java android/src/ChatBook.java android/src/Pairing.java android/src/PairQr.java android/test/*.java
-java -ea -cp "android/build/test;$qr" org.voyager.radio.PairingTest
-java -ea -cp android/build/test org.voyager.radio.ChatBookTest
-java -ea -cp android/build/test org.voyager.radio.TransferTest
-```
+For an Android Auto check, use two connected nodes and a parked test host.
+Keep a draft open on the phone in a different room. Dictate a reply from
+the car, verify the destination and draft, then check mark-as-read. Send
+a General and a private voice note and verify playback at the peer. Test
+discard, microphone denial, audio focus loss, radio disconnect during recording
+and rejoining a room with a stale notification. Verify no unintended send.
+Check that disabling car mode removes the link notification without cancelling
+a transfer already accepted.
 
 For a screen-off check, transfer a file that takes at least three minutes.
 After accepting the offer, lock both phones. Verify the received bytes

@@ -594,7 +594,7 @@ pio device monitor -b 115200 --filter=esp32_exception_decoder
 - 🔲 Directory synchronization
 - 🔲 Progressive file transfer (resume support)
 - 🔲 BLE configuration interface
-- 🔲 Mobile app (Android/iOS)
+- ✅ Android companion with [Android Auto testing support](android/README.md#android-auto)
 - 🔲 Mesh networking support
 
 ---
@@ -664,5 +664,7 @@ Made with ❤️ for the IoT and maker community
 </div>
 
 ## Bluetooth edition
+
+For two-car tracking, see [live location over LoRa](android/README.md#live-location-over-lora).
 
 See [Android companion and Bluetooth firmware](android/README.md) for builds, pairing, group chat, location sharing and file transfers.

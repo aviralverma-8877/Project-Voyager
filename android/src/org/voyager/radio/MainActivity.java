@@ -28,6 +28,8 @@ public class MainActivity extends Activity {
     private int pending;
     private TextView receipt;
     private Sharing sharing;
+    LiveShare live;
+    private boolean carPending;
     private PairDialog pairing;
     private static final int CAMERA_PERMISSION = 4;
     private boolean typedMessage;
@@ -137,6 +139,11 @@ public class MainActivity extends Activity {
         progress.setEllipsize(android.text.TextUtils.TruncateAt.END);
         progress.setVisibility(View.GONE);
         root.addView(progress);
+        TextView liveBanner = label("",14,GREEN);
+        liveBanner.setVisibility(View.GONE);
+        liveBanner.setPadding(dp(14),dp(10),dp(14),dp(10));
+        root.addView(liveBanner);
+        live = new LiveShare(this,liveBanner);
         sharing = new Sharing(this,progress);
         pairing = new PairDialog(this);
         add.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("New chat")
@@ -220,6 +227,7 @@ public class MainActivity extends Activity {
     }
 
     boolean connected() { return socket != null && (send.isEnabled() || pending != 0); }
+    ChatBook.Room currentRoom() { return book.open; }
     boolean inChat() { return book.open != null; }
     String channel() { return inChat() ? book.open.title() : "Chats"; }
     void join(String name) {
@@ -257,10 +265,13 @@ public class MainActivity extends Activity {
             .setMessage("This clears the conversation, its draft and any private chat key on this phone.")
             .setNegativeButton("Cancel",null)
             .setPositiveButton("Leave",(dialog,i) -> {
+                CarMessages.clear(this,room);
+                if (live.target==room) live.stop(true);
                 sharing.forget(room);
                 getPreferences(0).edit().remove("title." + room.name)
                         .remove("pending." + room.name).apply();
                 book.rooms.remove(room.name);
+                VoyagerCarService.refresh();
                 saveRooms();
                 listChats();
             }).show();
@@ -331,7 +342,7 @@ public class MainActivity extends Activity {
     private void startPairing(boolean host) {
         if (!sharing.canSend()) return;
         if (pending != 0) { note("Wait for your message to finish sending."); return; }
-        if (!host && checkSelfPermission(android.Manifest.permission.CAMERA) != 0) {
+        if (!host && checkSelfPermission(android.Manifest.permission.CAMERA) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA_PERMISSION);
             return;
         }
@@ -357,6 +368,8 @@ public class MainActivity extends Activity {
         sharing.voice.stopPlayback();
         if (inChat()) book.open.draft = draft.getText().toString();
         book.select(room);
+        if (room != null) CarMessages.clear(this,room);
+        VoyagerCarService.refresh();
         clip.setContentDescription(isPrivate() ? "Encrypted attachments" : "Attachments and SOS");
         photo.setVisibility(isPrivate() ? View.GONE : View.VISIBLE);
         draft.setHint(isPrivate() ? "Encrypted message" : "Message");
@@ -549,7 +562,7 @@ public class MainActivity extends Activity {
     }
 
     private void choose() {
-        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(CONNECT) != 0) {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(CONNECT) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{CONNECT}, 1);
             return;
         }
@@ -570,6 +583,16 @@ public class MainActivity extends Activity {
     }
 
     @Override public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        if (code == 48) {
+            if (connected() && live.precise()) CarMessages.enable(this,true);
+            else note("Precise location unavailable. You can still enable Android Auto with device GPS.");
+            return;
+        }
+        if (code == LiveShare.PERMISSION) {
+            note("Choose Live location again after allowing precise GPS.");
+            return;
+        }
+        if (code == CarMessages.PERMISSIONS) return;
         if (code == Sharing.NOTIFICATIONS) return; // Optional. Transfers work without notification access.
         if (code == CAMERA_PERMISSION) {
             if (results.length > 0 && results[0] == 0) startPairing(false);
@@ -583,7 +606,7 @@ public class MainActivity extends Activity {
             return;
         }
         if (code == 2) {
-            if (checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION")==0) sharing.location();
+            if (checkSelfPermission("android.permission.ACCESS_COARSE_LOCATION") == android.content.pm.PackageManager.PERMISSION_GRANTED) sharing.location();
             else note("Location permission denied.");
             return;
         }
@@ -592,6 +615,11 @@ public class MainActivity extends Activity {
     }
 
     private void connect(BluetoothDevice device) {
+        if (Build.VERSION.SDK_INT >= 31 && checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            note("Allow Nearby devices to connect.");
+            return;
+        }
         final BluetoothSocket s;
         final String name = device.getName();
         try { s = device.createRfcommSocketToServiceRecord(SPP); }
@@ -636,42 +664,51 @@ public class MainActivity extends Activity {
 
     void transmit(String text, boolean sos) { transmit(text,sos,false); }
     private void transmit(String text, boolean sos, boolean typed) {
-        if (!inChat() || !send.isEnabled()) {
+        sendTo(book.open,text,sos,typed,false);
+    }
+
+    boolean sendTo(ChatBook.Room target, String text, boolean sos, boolean typed, boolean car) {
+        if (target == null || room(target.name) != target || !connected() || pending != 0) {
             note("Message not sent. Connect and wait for any pending message.");
-            return;
+            return false;
         }
-        if (text.isEmpty()) return;
+        if (text.isEmpty()) return false;
         String payload = text;
-        if (isPrivate()) {
+        if (target.secret != null) {
             if (text.getBytes(UTF_8).length > 63) {
                 note("Private messages allow 63 UTF-8 bytes. Shorten your text.");
-                return;
+                return false;
             }
-            if (!typed || sos) { note("Use the private attachment menu for files and audio."); return; }
-            try { payload = book.open.secret.seal(text); }
+            if ((!typed && !car) || sos) { note("Use the private attachment menu for files and audio."); return false; }
+            try { payload = target.secret.seal(text); }
             catch (java.security.GeneralSecurityException e) {
                 note("Encryption failed. Message not sent.");
-                return;
+                return false;
             }
         }
         int id = new Random().nextInt(Integer.MAX_VALUE) + 1;
         byte[] frame = ("{\"id\":" + id + ",\"text\":" + JSONObject.quote(payload)
-            + ",\"group\":" + JSONObject.quote(book.open.name) + ",\"sos\":" + sos + "}\n").getBytes(UTF_8);
+            + ",\"group\":" + JSONObject.quote(target.name) + ",\"sos\":" + sos + "}\n").getBytes(UTF_8);
+
+        if (frame.length > 481) { note("Shorten your message."); return false; }
         typedMessage = typed;
-        if (frame.length > 481) { note("Shorten your message."); return; }
+        carPending = car;
         pending = id;
         send.setEnabled(false);
         send.setAlpha(0.45f);
-        pendingRoom = book.open;
+        pendingRoom = target;
         pendingMessage = book.add(pendingRoom,"You",sos ? "SOS (all nodes)" : text,true);
         if (typed) draft.setText("");
-        bubble(pendingMessage);
-        bottom();
+        if (book.open == target) { bubble(pendingMessage); bottom(); }
+        else if (!inChat()) listChats();
         write(frame);
         send.postDelayed(() -> {
             if (pending == id) finishSend("Delivery unknown",false);
         }, 180000);
+        return true;
     }
+
+    void queryGps() { write("{\"gps\":true}\n".getBytes(UTF_8)); }
 
     void fileFrame(String payload) {
         write(("{\"file\":" + JSONObject.quote(payload) + "}\n").getBytes(UTF_8));
@@ -699,6 +736,8 @@ public class MainActivity extends Activity {
                 }
             } else if (pendingRoom.draft.isEmpty()) pendingRoom.draft = pendingMessage.text;
         }
+        if (carPending) VoyagerCarService.feedback(status);
+        carPending = false;
         pending = 0;
         pendingRoom = null;
         pendingMessage = null;
@@ -711,12 +750,18 @@ public class MainActivity extends Activity {
     private void receive(String frame) {
         try {
             JSONObject event = new JSONObject(frame);
+            if (event.has("gps")) {
+                live.board(event.optBoolean("gps"),event.optInt("lat",Integer.MAX_VALUE),
+                    event.optInt("lon",Integer.MAX_VALUE));
+                return;
+            }
             if (event.has("error")) { finishSend(event.getString("error"),false); return; }
             if ("lora_rx".equals(event.optString("response_type"))) {
                 JSONObject outer = new JSONObject(event.getString("lora_msg"));
                 if (outer.has("file")) {
                     String frameData = outer.getString("file");
-                    if (frameData.startsWith("N:")) receiveTitle(frameData);
+                    if (frameData.startsWith("L:")) live.receive(frameData);
+                    else if (frameData.startsWith("N:")) receiveTitle(frameData);
                     else sharing.receive(frameData);
                     return;
                 }
@@ -738,6 +783,7 @@ public class MainActivity extends Activity {
                     sender = "Private peer";
                 }
                 ChatBook.Message message = book.add(room,sender,text,false);
+                CarMessages.incoming(this,room,message);
                 if (book.open == room) {
                     boolean atBottom = !scroll.canScrollVertically(1);
                     bubble(message);
@@ -761,7 +807,38 @@ public class MainActivity extends Activity {
         } catch (JSONException ignored) { /* Ignore unrelated radio payloads. */ }
     }
 
+    void toggleCar() {
+        if (CarMessages.phone() == this) { CarMessages.disable(this); return; }
+        if (!connected()) { note("Connect a Voyager first."); return; }
+        new AlertDialog.Builder(this).setTitle("Enable Android Auto?")
+            .setMessage("All chats, including private messages, can appear in notifications and be read aloud in the car. Phone GPS is optional. Your location is sent only after you choose Share. Access ends on radio disconnect.")
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Enable + phone GPS",(d,i) -> {
+                if (!connected()) return;
+                if (!live.precise()) {
+                    requestPermissions(new String[]{android.Manifest.permission.ACCESS_COARSE_LOCATION,
+                        android.Manifest.permission.ACCESS_FINE_LOCATION},48);
+                } else CarMessages.enable(this,true);
+            })
+            .setPositiveButton("Enable",(d,i) -> {
+                if (connected()) CarMessages.enable(this,false);
+            }).show();
+    }
+
+    List<ChatBook.Room> carRooms() { return book.recent(); }
+    void markRead(ChatBook.Room room) {
+        room.unread = 0;
+        CarMessages.clear(this,room);
+        if (!inChat()) listChats();
+        VoyagerCarService.refresh();
+    }
+    boolean offerVoice(ChatBook.Room room, byte[] clip) {
+        return connected() && pending == 0 && room(room.name) == room && sharing.offerVoice(room,clip);
+    }
+
     private void disconnect(String reason) {
+        live.disconnect();
+        CarMessages.disable(this);
         pairing.disconnect();
         sharing.disconnected();
         BluetoothSocket old = socket;

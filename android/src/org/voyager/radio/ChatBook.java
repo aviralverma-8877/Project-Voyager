@@ -21,6 +21,10 @@ final class ChatBook {
 
     static final class Room {
         final String name;
+        LiveTrack track = new LiveTrack();
+        final String carId = UUID.randomUUID().toString();
+        // Public file frames have no group field.
+        boolean canSendVoice() { return secret != null || name.isEmpty(); }
         final ArrayList<Message> messages = new ArrayList<>();
         int unread;
         String draft = "";

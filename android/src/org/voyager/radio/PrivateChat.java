@@ -62,6 +62,9 @@ final class PrivateChat {
         return wire.startsWith(prefix) ? open(wire.substring(prefix.length()),"title:1:") : null;
     }
 
+    String sealLocation(String update) throws GeneralSecurityException { return seal(update,"location:1:"); }
+    String openLocation(String packet) { return open(packet,"location:1:"); }
+
     String sealFile(String frame) throws GeneralSecurityException {
         return "P:" + group + ":" + seal(frame,"file:1:");
     }

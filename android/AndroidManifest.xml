@@ -1,12 +1,12 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="org.voyager.radio" android:versionCode="10" android:versionName="1.9">
-    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="35"/>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.hardware.bluetooth" android:required="true"/>
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE"/>
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION"/>
+    <uses-permission android:name="androidx.car.app.MAP_TEMPLATES"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
@@ -15,9 +15,23 @@
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false"/>
     <uses-permission android:name="android.permission.CAMERA"/>
-    <application android:label="Voyager" android:allowBackup="false"
+    <application android:label="${appLabel}" android:allowBackup="false"
         android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:theme="@style/Voyager">
+        <meta-data android:name="com.google.android.gms.car.application" android:resource="@xml/automotive_app_desc"/>
+        <meta-data android:name="androidx.car.app.minCarApiLevel" android:value="7"/>
+        <service android:name=".VoyagerCarService" android:exported="true">
+            <intent-filter>
+                <action android:name="androidx.car.app.CarAppService"/>
+                <category android:name="androidx.car.app.category.MESSAGING"/>
+                <category android:name="androidx.car.app.category.POI"/>
+            </intent-filter>
+        </service>
+        <receiver android:name=".CarMessages" android:exported="false"/>
+        <service android:name=".LiveService" android:exported="false" android:stopWithTask="true"
+            android:foregroundServiceType="location|connectedDevice"/>
+        <service android:name=".CarLinkService" android:exported="false"
+            android:stopWithTask="true" android:foregroundServiceType="connectedDevice|location"/>
         <service android:name=".TransferService" android:exported="false"
             android:stopWithTask="true" android:foregroundServiceType="connectedDevice"/>
         <activity android:name=".MainActivity" android:exported="true"

@@ -211,6 +211,11 @@ size_t active_serial_print(const String& str)
 
 #ifdef VOYAGER_COMPANION
 #include <web/web_server.h>
+#include "gps_fix.h"
+static GpsFix gps;
+#ifndef VOYAGER_GPS_BAUD
+#define VOYAGER_GPS_BAUD 9600
+#endif
 
 // Each write is one SPP queue item, even when RX and TX tasks report together.
 void companion_send(String line)
@@ -225,6 +230,19 @@ static void accept_request(const char* line)
     JsonDocument request;
     if (deserializeJson(request, line)) {
         companion_send(R"({"error":"Invalid request"})");
+        return;
+    }
+    // Local SPP query only. The phone controls consent, audience and expiry.
+    if (request["gps"] == true) {
+        JsonDocument response;
+        response["gps"] = gps.fresh(millis());
+        if (response["gps"].as<bool>()) {
+            response["lat"] = gps.lat;
+            response["lon"] = gps.lon;
+        }
+        String json;
+        serializeJson(response,json);
+        companion_send(json);
         return;
     }
     JsonDocument inner, envelope;
@@ -270,9 +288,13 @@ static void accept_request(const char* line)
 
 void companion_task(void*)
 {
+    Serial2.begin(VOYAGER_GPS_BAUD, SERIAL_8N1, 16, 17);
     char line[481];
     size_t used = 0;
     for (;;) {
+        uint32_t now = millis();
+        gps.fresh(now);
+        for (int n=0; n<128 && Serial2.available(); ++n) gps.feed(Serial2.read(),now);
         if (!SerialBT.hasClient()) {
             used = 0;
             while (SerialBT.available()) SerialBT.read();

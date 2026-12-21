@@ -35,7 +35,7 @@ final class VoiceNotes {
 
     void record() {
         if (!sharing.canSend() || !app.inChat() || recorder != null) return;
-        if (app.checkSelfPermission(MIC) != 0) {
+        if (app.checkSelfPermission(MIC) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             app.requestPermissions(new String[]{MIC},PERMISSION);
             return;
         }

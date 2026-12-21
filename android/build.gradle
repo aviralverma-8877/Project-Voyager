@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'org.voyager.radio'
+    compileSdk 35
+    defaultConfig {
+        minSdk 26
+        targetSdk 35
+        versionCode 12
+        versionName '1.11'
+        if (project.hasProperty('sideBySide')) applicationId 'org.voyager.radio.autotest'
+        manifestPlaceholders = [appLabel: project.hasProperty('sideBySide') ? 'Voyager Auto Test' : 'Voyager']
+    }
+    sourceSets.main {
+        manifest.srcFile 'AndroidManifest.xml'
+        java.srcDirs = ['src']
+        res.srcDirs = ['res']
+        assets.srcDirs = ['assets']
+    }
+}
+
+dependencies {
+    implementation 'androidx.car.app:app:1.7.0'
+    implementation 'androidx.core:core:1.15.0'
+    implementation 'androidx.lifecycle:lifecycle-common-java8:2.8.7'
+    implementation 'androidx.car.app:app-projected:1.7.0'
+    implementation 'com.google.zxing:core:3.5.3'
+}
+
+// Plain Java, assertion-based suites run without an Android emulator.
+configurations { hostLibraries }
+dependencies { hostLibraries 'com.google.zxing:core:3.5.3' }
+def hostClasses = tasks.register('compileHostTests', JavaCompile) {
+    source fileTree('test') { include '*.java' }
+    source files(['Transfer','PrivateChat','ChatBook','Pairing','PairQr','CarAudio','LiveTrack'].collect { "src/org/voyager/radio/${it}.java" })
+    classpath = configurations.hostLibraries
+    destinationDirectory = layout.buildDirectory.dir('host-tests')
+    options.encoding = 'UTF-8'
+}
+def suites = ['PairingTest','TransferTest','ChatBookTest','CarTest','LiveTest'].collect { suite ->
+    tasks.register("run${suite}", JavaExec) {
+        dependsOn hostClasses
+        classpath = files(hostClasses) + configurations.hostLibraries
+        mainClass = "org.voyager.radio.${suite}"
+        enableAssertions = true
+    }
+}
+tasks.register('hostTest') { dependsOn suites }
+tasks.named('check') { dependsOn 'hostTest' }
